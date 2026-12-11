@@ -138,8 +138,11 @@ public final class PhoneClient: @unchecked Sendable {
         String(decoding: try await get("api/logs", timeout: 10), as: UTF8.self)
     }
 
-    public func media(kind: MediaKind, offset: Int, limit: Int = 200) async throws -> MediaPage {
-        let data = try await get("api/media", ["kind": kind.rawValue, "offset": "\(offset)", "limit": "\(limit)"])
+    /// recent：按拍摄时间取最新的（面板上的最近照片）；默认按加入相册的时间，相册列表靠这个顺序增量同步
+    public func media(kind: MediaKind, offset: Int, limit: Int = 200, recent: Bool = false) async throws -> MediaPage {
+        var query = ["kind": kind.rawValue, "offset": "\(offset)", "limit": "\(limit)"]
+        if recent { query["sort"] = "recent" }
+        let data = try await get("api/media", query)
         return try JSONDecoder().decode(MediaPage.self, from: data)
     }
 

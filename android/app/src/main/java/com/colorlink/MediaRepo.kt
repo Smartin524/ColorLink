@@ -78,18 +78,39 @@ class MediaRepo(context: Context) {
         put("path", c.getString(9) ?: "")
     }
 
-    fun list(kind: Kind, offset: Int, limit: Int): JSONObject {
-        val args = Bundle()
-        args.putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(MediaColumns.DATE_ADDED))
-        args.putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
-        args.putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
-        args.putInt(ContentResolver.QUERY_ARG_OFFSET, offset)
+    /**
+     * 按加入相册的时间排（相册列表和增量同步都靠这个顺序）。
+     * recent：Mac 面板上的「最近照片」，按拍摄时间排，没有拍摄时间的（存下来的网络图片）按加入时间。
+     * 只按加入时间的话，从云端恢复或还原的一批旧照片会全挤到最前面
+     */
+    fun list(kind: Kind, offset: Int, limit: Int, recent: Boolean = false): JSONObject {
         val items = JSONArray()
-        cr.query(kind.uri, projection(kind), args, null)?.use { c ->
-            while (c.moveToNext()) items.put(toJson(kind, c))
+        if (recent && kind != Kind.AUDIO) {
+            // 两种顺序各取前 offset + limit 项，按「拍摄时间，没有就用加入时间」合起来再排
+            val n = offset + limit
+            (query(kind, MediaColumns.DATE_TAKEN, 0, n) + query(kind, MediaColumns.DATE_ADDED, 0, n))
+                .distinctBy { it.getLong("id") }
+                .sortedByDescending { it.optLong("taken", 0).takeIf { t -> t > 0 } ?: it.optLong("added") }
+                .drop(offset).take(limit)
+                .forEach(items::put)
+        } else {
+            query(kind, MediaColumns.DATE_ADDED, offset, limit).forEach(items::put)
         }
         // generation：媒体库的「代数」，任何增删改都会变。Mac 据此判断本地保存的列表还能不能直接用
         return JSONObject().put("metadataVersion", 1).put("total", total(kind)).put("generation", generation(kind)).put("items", items)
+    }
+
+    private fun query(kind: Kind, sortColumn: String, offset: Int, limit: Int): List<JSONObject> {
+        val args = Bundle()
+        args.putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(sortColumn))
+        args.putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, ContentResolver.QUERY_SORT_DIRECTION_DESCENDING)
+        args.putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
+        args.putInt(ContentResolver.QUERY_ARG_OFFSET, offset)
+        val out = ArrayList<JSONObject>()
+        cr.query(kind.uri, projection(kind), args, null)?.use { c ->
+            while (c.moveToNext()) out += toJson(kind, c)
+        }
+        return out
     }
 
     private fun generation(kind: Kind): Long =

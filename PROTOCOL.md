@@ -55,7 +55,7 @@ ColorOS 锁屏后，Wi-Fi 芯片会过滤组播包，手机收不到 Mac 发来�
 |---|---|
 | `GET /api/logs` | 手机端日志文件（纯文本），导出诊断日志用 |
 | `GET /api/info` | `{"deviceId","name","model","android","battery","charging","dnd"}`（`dnd` 为 null 表示没开通知使用权） |
-| `GET /api/media?kind=image\|video\|audio&offset=0&limit=200` | 按加入时间倒序分页：`{"total","items":[MediaItem]}` |
+| `GET /api/media?kind=image\|video\|audio&offset=0&limit=200` | 按加入时间倒序分页：`{"total","items":[MediaItem]}`。加 `&sort=recent` 改按拍摄时间倒序（没有拍摄时间的按加入时间），Mac 面板的最近照片用它；旧版手机忽略这个参数 |
 | `GET /api/thumb?kind=&id=&v=<modified>&size=256` | JPEG 缩略图。手机端提前生成并缓存在磁盘上，`v` 变了就重新生成 |
 | `GET /api/file?kind=&id=` | 原文件，支持 `Range`（视频可以边下边播、随意拖动） |
 | `GET /api/events?name=<电脑名>` | Server-Sent Events 长连接，见下。可以好几台电脑同时连：手机按 `name` 区分电脑（同名的连接算一台），显示在首页、流体云和通知里；收文件、删照片时按来源 IP 认出是哪台。每台电脑要用不同的名字 |

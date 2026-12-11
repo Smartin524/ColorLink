@@ -45,7 +45,7 @@ class Api(
                 val kind = MediaRepo.Kind.of(req.q("kind")) ?: return@transfer Response.text(400, "bad kind")
                 val offset = req.q("offset")?.toIntOrNull()?.coerceAtLeast(0) ?: 0
                 val limit = req.q("limit")?.toIntOrNull()?.coerceIn(1, 500) ?: 200
-                Response.json(media.list(kind, offset, limit))
+                Response.json(media.list(kind, offset, limit, recent = req.q("sort") == "recent"))
             }
             "/api/thumb" -> transfer { thumb(req) }
             "/api/file" -> transfer { file(req) }

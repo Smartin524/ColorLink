@@ -464,7 +464,7 @@ final class LinkController: ObservableObject {
 
     func refreshRecent() async {
         guard let c = client else { return }
-        if let page = try? await c.media(kind: .image, offset: 0, limit: 3) {
+        if let page = try? await c.media(kind: .image, offset: 0, limit: 3, recent: true) {
             recent = page.items
         }
     }
