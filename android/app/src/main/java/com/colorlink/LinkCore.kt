@@ -326,7 +326,7 @@ object LinkCore {
                 val id = img.json.getLong("id")
                 if (seenImages.add(id)) {
                     if (img.isScreenshot) {
-                        AppLog.i(TAG, "新截图 ${img.json.getString("name")}，推送给 Mac")
+                        AppLog.i(TAG, "新截图 ${img.json.getString("name")}，推送给电脑")
                         EventBus.publish("screenshot", img.json)
                     } else {
                         // 普通新照片：通知 Mac 刷新「最近照片」

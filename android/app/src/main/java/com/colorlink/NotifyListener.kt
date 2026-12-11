@@ -71,7 +71,7 @@ class NotifyListener : NotificationListenerService() {
         fun setDndMode(mode: String): Boolean {
             val filter = DND_MODES.entries.firstOrNull { it.value == mode }?.key ?: return false
             val l = instance ?: return false
-            AppLog.i(TAG, "Mac 把免打扰改为 $mode")
+            AppLog.i(TAG, "电脑把免打扰改为 $mode")
             val nm = l.getSystemService(NotificationManager::class.java)
             val on = filter != NotificationListenerService.INTERRUPTION_FILTER_ALL
             val id = if (on) ensureRule(l, nm, filter) else Prefs.sp(l).getString("dndRule", null)
@@ -212,7 +212,7 @@ class NotifyListener : NotificationListenerService() {
         }
 
         // 日志里不记通知内容
-        AppLog.i(TAG, "转发通知给 Mac（$pkg，${text.length} 字）")
+        AppLog.i(TAG, "转发通知给电脑（$pkg，${text.length} 字）")
         EventBus.publish(
             "notification",
             JSONObject()

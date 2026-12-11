@@ -21,11 +21,11 @@ struct PairView: View {
                     TextField("地址", text: $manualAddress, prompt: Text("192.168.1.23:8765"))
                 }
             } header: {
-                Text(link.discovered.isEmpty ? "局域网里还没发现手机" : "局域网里发现的手机")
+                Text(link.discovered.isEmpty ? "局域网里还没发现手机，正在找…" : "局域网里发现的手机")
             }
 
             Section {
-                TextField("配对码", text: $code, prompt: Text("手机 App 上显示的 6 位数字"))
+                TextField("配对码", text: $code, prompt: Text("手机上显示的 6 位数字"))
                     .onSubmit { Task { await pair() } }
             }
 

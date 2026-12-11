@@ -48,7 +48,7 @@ object BleWake {
             val scanner = ctx.getSystemService(BluetoothManager::class.java)?.adapter?.bluetoothLeScanner
             scanner?.stopScan(pendingIntent(ctx))
             scanning = false
-            AppLog.i(TAG, "蓝牙唤醒暂停（${if (EventBus.count > 0) "已连着 Mac" else "不在连过 Mac 的网络里"}）")
+            AppLog.i(TAG, "蓝牙唤醒暂停（${if (EventBus.count > 0) "已连着电脑" else "不在连过电脑的网络里"}）")
         } catch (e: SecurityException) {
             AppLog.w(TAG, "停止蓝牙扫描失败", e)
         }

@@ -71,7 +71,7 @@ struct GalleryView: View {
     private var content: some View {
         if link.client == nil && items.isEmpty {
             ContentUnavailableView("手机未连接", systemImage: "iphone.slash",
-                                   description: Text("连上以后这里会自动刷新"))
+                                   description: Text("连上手机以后这里会自动刷新"))
         } else if items.isEmpty {
             if syncing || total > 0 {
                 ProgressView()

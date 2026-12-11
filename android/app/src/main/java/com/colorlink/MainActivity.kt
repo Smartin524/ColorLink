@@ -357,7 +357,7 @@ class MainActivity : Activity() {
         auto("battery", "忽略电池优化", { ignoringBattery() }) { requestIgnoreBattery() }
         auto("bluetooth", "蓝牙", { BleWake.hasPermission(this@MainActivity) }) { requestRuntimePermissions() }
         auto("live", "流体云", { LiveUpdate.canPromote(this@MainActivity) != false }) { Notifications.openSettings(this@MainActivity) }
-        manual("background", "完全允许后台行为") { ColorOS.openAppDetails(this@MainActivity) }
+        manual("background", "允许完全后台行为") { ColorOS.openAppDetails(this@MainActivity) }
         manual("autostart", "自启动与关联启动") {
             if (!ColorOS.openAutoStart(this@MainActivity)) toast("应用 → 自启动管理 / 关联启动管理 → ColorLink")
         }

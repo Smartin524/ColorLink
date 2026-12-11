@@ -139,7 +139,7 @@ object ColorOS {
 
     private fun describe(reason: Int): Pair<String, String?> = when (reason) {
         ApplicationExitReason.EXIT_SELF -> "App 自己退出" to null
-        ApplicationExitReason.SIGNALED -> "被系统发信号结束" to "多半是 ColorOS 后台清理。检查「完全允许后台行为」和「自启动」"
+        ApplicationExitReason.SIGNALED -> "被系统发信号结束" to "多半是 ColorOS 后台清理。检查「允许完全后台行为」和「自启动」"
         ApplicationExitReason.LOW_MEMORY -> "内存不足被回收" to "内存紧张时难免发生，通知监听会在内存恢复后把它拉起来"
         ApplicationExitReason.CRASH, ApplicationExitReason.CRASH_NATIVE -> "崩溃" to "这是 App 自身的问题，请用 adb logcat 抓日志"
         ApplicationExitReason.ANR -> "无响应（ANR）" to "这是 App 自身的问题，请用 adb logcat 抓日志"

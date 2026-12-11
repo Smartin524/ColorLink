@@ -48,7 +48,8 @@ public partial class App : Application
             AppDirs.Root = Environment.GetEnvironmentVariable("COLORLINK_DATA")!;
             AppDirs.Downloads = Path.Combine(AppDirs.Root, "Downloads");
         }
-        AppLog.Write($"ColorLink 启动（{Environment.ProcessPath}）");
+        var launchArgs = string.Join(' ', Environment.GetCommandLineArgs().Skip(1));
+        AppLog.Write($"ColorLink 启动（{Environment.ProcessPath}），参数：{(launchArgs.Length > 0 ? launchArgs : "无")}");
 
         Platform.SetUpNotifications();
         _link = new LinkController(Platform);
@@ -196,6 +197,7 @@ public partial class App : Application
         var args = SplitCommandLine(line);
         // 第一个是程序本身
         if (args.Count > 0 && args[0].EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) args.RemoveAt(0);
+        AppLog.Write($"又被启动了一次，参数：{(args.Count > 0 ? string.Join(' ', args) : "无")}");
         _dispatcher?.TryEnqueue(() => HandleCommandLine(args, firstLaunch: false));
     }
 
