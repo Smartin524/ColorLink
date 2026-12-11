@@ -60,7 +60,23 @@ public sealed partial class PanelWindow : Window
             HidePanel();
         };
         _link.PropertyChanged += OnLinkChanged;
+        // 面板没拿到焦点时（比如刚开机，系统不让后台程序抢前台）收不到「失去焦点」，会一直开着：
+        // 另外盯着前台窗口，切到别的窗口就收起
+        _foregroundHook = OnForegroundChanged;
+        _hook = Native.SetWinEventHook(Native.EVENT_SYSTEM_FOREGROUND, Native.EVENT_SYSTEM_FOREGROUND, IntPtr.Zero, _foregroundHook, 0, 0, Native.WINEVENT_OUTOFCONTEXT);
         Refresh();
+    }
+
+    readonly Native.WinEventProc _foregroundHook;
+    readonly IntPtr _hook;
+
+    void OnForegroundChanged(IntPtr hook, uint evt, IntPtr hwnd, int idObject, int idChild, uint thread, uint time)
+    {
+        if (!IsShown || _dragging || hwnd == IntPtr.Zero) return;
+        var self = WindowHelper.Hwnd(this);
+        // 面板自己和它弹出的菜单不算
+        if (hwnd == self || Native.GetAncestor(hwnd, Native.GA_ROOTOWNER) == self) return;
+        HidePanel();
     }
 
     public bool IsShown => AppWindow.IsVisible;

@@ -22,6 +22,8 @@ public partial class App : Application
     PairWindow? _pair;
     SessionWatcher? _session;
     DispatcherQueue? _dispatcher;
+    /// <summary>开机自启（--background）后的头几秒不弹面板：开机时偶尔会收到不是用户点的「点击」或重复启动</summary>
+    DateTime _quietUntil = DateTime.MinValue;
 
     public App()
     {
@@ -54,7 +56,11 @@ public partial class App : Application
         Platform.SetUpNotifications();
         _link = new LinkController(Platform);
         _tray = new TrayIcon();
-        _tray.LeftClick += () => Panel.Toggle(_tray);
+        _tray.LeftClick += () =>
+        {
+            if (Quiet("托盘点击")) return;
+            Panel.Toggle(_tray);
+        };
         _tray.RightClick += () => _tray.ShowMenu(MenuItems(forPanel: false));
         _link.PropertyChanged += (_, e) =>
         {
@@ -68,7 +74,16 @@ public partial class App : Application
             SendToShortcut.Ensure();
         }
 
-        HandleCommandLine(Environment.GetCommandLineArgs().Skip(1).ToList(), firstLaunch: true);
+        var argv = Environment.GetCommandLineArgs().Skip(1).ToList();
+        if (argv.Contains("--background")) _quietUntil = DateTime.Now.AddSeconds(15);
+        HandleCommandLine(argv, firstLaunch: true);
+    }
+
+    bool Quiet(string what)
+    {
+        if (DateTime.Now >= _quietUntil) return false;
+        AppLog.Write($"开机后不弹面板，忽略：{what}");
+        return true;
     }
 
     PanelWindow Panel => _panel ??= new PanelWindow(Link);
@@ -185,6 +200,7 @@ public partial class App : Application
             return;
         }
         if (args.Contains("--background")) return;
+        if (!firstLaunch && Quiet("再次启动")) return;
         // 直接双击打开：没配对就弹配对窗口，配过对就弹面板
         if (PairedStore.All().Count == 0) ShowPair();
         else Panel.ShowPanel(_tray!);
