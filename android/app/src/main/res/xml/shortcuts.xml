@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 分享直达：分享面板最上面一排的「Mac」「Magic」，由 ShareShortcuts 动态发布，点了交给 ShareActivity -->
+<!-- 分享直达：分享面板最上面一排连过的电脑（用电脑名），由 ShareShortcuts 动态发布，点了交给 ShareActivity -->
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <share-target android:targetClass="com.colorlink.ShareToMac">
         <data android:mimeType="*/*" />

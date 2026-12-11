@@ -2,6 +2,6 @@
 <resources>
     <string name="app_name">ColorLink</string>
     <string name="share_mac">发送到 Mac</string>
-    <string name="share_magic">发送到 Magic</string>
+    <string name="share_windows">发送到 Windows</string>
     <string name="pair_code">%1$s %2$s</string>
 </resources>

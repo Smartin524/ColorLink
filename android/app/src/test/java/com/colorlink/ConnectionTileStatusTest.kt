@@ -43,21 +43,27 @@ class ConnectionTileStatusTest {
         val macB = java.net.InetAddress.getByName("192.168.1.20")
         val a1 = EventBus.subscribe("MacBook", macA)
         val a2 = EventBus.subscribe("MacBook", macA) // 同一台电脑的第二个连接
-        val b = EventBus.subscribe("Magic", macB, mac = false)
+        val b = EventBus.subscribe("PC", macB, mac = false)
         try {
-            assertEquals(listOf("MacBook", "Magic"), EventBus.computers().map { it.name })
+            assertEquals(listOf("MacBook", "PC"), EventBus.computers().map { it.name })
             assertEquals("192.168.1.20", EventBus.computers()[1].address)
-            assertEquals("Magic", EventBus.nameFor(macB))
+            assertEquals("PC", EventBus.nameFor(macB))
             assertEquals(null, EventBus.nameFor(java.net.InetAddress.getByName("192.168.1.30")))
-            // 只发给 Magic（不是 Mac 的那台）
+            // 只发给不是 Mac 的那台
             EventBus.publish("clipboard", org.json.JSONObject(), toMac = false)
             assertEquals(0, a1.queue.size)
             assertEquals(1, b.queue.size)
+            // 按名字只发给那一台
+            EventBus.publish("clipboard", org.json.JSONObject(), toName = "MacBook")
+            assertEquals(1, a1.queue.size)
+            assertEquals(1, a2.queue.size)
+            assertEquals(1, b.queue.size)
+            a1.queue.clear(); a2.queue.clear(); b.queue.clear()
             // 不指定就都发
             EventBus.publish("clipboard", org.json.JSONObject())
             assertEquals(1, a1.queue.size)
             assertEquals(1, a2.queue.size)
-            assertEquals(2, b.queue.size)
+            assertEquals(1, b.queue.size)
         } finally {
             EventBus.unsubscribe(a1)
             EventBus.unsubscribe(a2)

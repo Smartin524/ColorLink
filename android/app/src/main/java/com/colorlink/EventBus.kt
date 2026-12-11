@@ -63,9 +63,12 @@ object EventBus {
     fun ping() = subscribers.forEach { it.queue.offer(": ping\n\n") }
 
     /** toMac：true 只发给 Mac，false 只发给不是 Mac 的（分享菜单选了入口）；null 发给所有 */
-    fun publish(event: String, data: JSONObject, toMac: Boolean? = null) {
+    /** toMac：只发给 Mac（true）或只发给其他电脑（false）；toName：只发给这个名字的电脑。都不给就发给所有电脑 */
+    fun publish(event: String, data: JSONObject, toMac: Boolean? = null, toName: String? = null) {
         // JSONObject.toString() 不含换行，正好是一行 SSE data
         val msg = "event: $event\ndata: $data\n\n"
-        subscribers.forEach { if (toMac == null || it.mac == toMac) it.queue.offer(msg) }
+        subscribers.forEach {
+            if ((toMac == null || it.mac == toMac) && (toName == null || it.name == toName)) it.queue.offer(msg)
+        }
     }
 }

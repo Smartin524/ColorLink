@@ -64,7 +64,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- 分享直达（分享面板最上面一排的 Mac、Magic） -->
+            <!-- 分享直达（分享面板最上面一排连过的电脑） -->
             <meta-data
                 android:name="android.app.shortcuts"
                 android:resource="@xml/shortcuts" />
@@ -79,7 +79,7 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
-        <!-- 分享菜单里的两个入口：发给 Mac、发给 Windows 电脑（Magic），都由 ShareActivity 处理 -->
+        <!-- 分享菜单里的两个入口：发给 Mac、发给 Windows，都由 ShareActivity 处理 -->
         <activity
             android:name=".ShareActivity"
             android:excludeFromRecents="true"
@@ -101,9 +101,9 @@
         </activity-alias>
 
         <activity-alias
-            android:name=".ShareToMagic"
+            android:name=".ShareToWindows"
             android:exported="true"
-            android:label="@string/share_magic"
+            android:label="@string/share_windows"
             android:targetActivity=".ShareActivity">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

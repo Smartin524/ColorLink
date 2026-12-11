@@ -118,7 +118,10 @@ object LinkCore {
                 }
                 lastNames = names
                 LinkService.refresh(app)
-                if (n > 0) MacNetworks.remember(app)
+                if (n > 0) {
+                    MacNetworks.remember(app)
+                    worker.execute { ShareShortcuts.remember(app, names) }
+                }
                 BleWake.update(app)
             }
         }
