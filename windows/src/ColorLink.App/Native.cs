@@ -96,5 +96,4 @@ static partial class Native
     [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
 
     public static int LoWord(IntPtr v) => (short)((long)v & 0xFFFF);
-    public static int HiWord(IntPtr v) => (short)(((long)v >> 16) & 0xFFFF);
 }

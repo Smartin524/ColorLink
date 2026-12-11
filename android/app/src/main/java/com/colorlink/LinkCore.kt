@@ -377,6 +377,3 @@ object LinkCore {
     }
 }
 
-/** 手机的局域网地址；同时开着 Wi-Fi 和热点时用“ / ”隔开。 */
-@Suppress("UNUSED_PARAMETER")
-fun localIpv4(ctx: Context): String? = lanIpv4s().joinToString(" / ").ifEmpty { null }

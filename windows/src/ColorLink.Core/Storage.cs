@@ -187,8 +187,6 @@ public sealed class ThumbnailCache
         try { return File.Exists(FileFor(item)) ? File.ReadAllBytes(FileFor(item)) : null; } catch { return null; }
     }
 
-    public string? StoredPath(MediaItem item) => File.Exists(FileFor(item)) ? FileFor(item) : null;
-
     /// <summary>本机是否已经存了这张缩略图</summary>
     public bool Has(MediaItem item) => File.Exists(FileFor(item));
 

@@ -85,11 +85,7 @@ struct PanelView: View {
                         close()
                         Windows.shared.showGallery()
                     } label: {
-                        Image(systemName: "photo.on.rectangle")
-                            .font(.system(size: 10, weight: .medium))
-                            .frame(width: 22, height: 22)
-                            .contentShape(Circle())
-                            .glassEffect(.regular.interactive(), in: .circle)
+                        GlassIcon(symbol: "photo.on.rectangle")
                     }
                     .buttonStyle(.plain)
                     .help("打开相册")
@@ -124,11 +120,7 @@ struct PanelView: View {
     /// （SwiftUI 的 Menu 会剥掉标签上的玻璃效果，所以不用它）
     private var moreMenu: some View {
         Button(action: showMoreMenu) {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 10, weight: .medium))
-                .frame(width: 22, height: 22)
-                .contentShape(Circle())
-                .glassEffect(.regular.interactive(), in: .circle)
+            GlassIcon(symbol: "ellipsis")
         }
         .buttonStyle(.plain)
         .help("更多")
@@ -295,3 +287,16 @@ private struct HalfButton: View {
     }
 }
 
+
+/// 面板右上角的小圆玻璃按钮图标（相册、更多）
+private struct GlassIcon: View {
+    let symbol: String
+
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 10, weight: .medium))
+            .frame(width: 22, height: 22)
+            .contentShape(Circle())
+            .glassEffect(.regular.interactive(), in: .circle)
+    }
+}

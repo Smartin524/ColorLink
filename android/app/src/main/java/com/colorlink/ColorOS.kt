@@ -29,16 +29,6 @@ import java.util.Locale
  */
 object ColorOS {
 
-    /** OPPO、一加、realme 的国行系统都基于 ColorOS。 */
-    val isOplus: Boolean by lazy {
-        Build.MANUFACTURER.lowercase(Locale.ROOT) in setOf("oppo", "oneplus", "realme") || version != null
-    }
-
-    /** 例如 "V15.0.0"；非 ColorOS 返回 null。 */
-    val version: String? by lazy {
-        prop("ro.build.version.oplusrom") ?: prop("ro.build.version.opporom")
-    }
-
     /** 商品名，例如 "OPPO Find X8 Ultra"；读不到时为 null（工程型号见 Build.MODEL，例如 PKJ110）。 */
     val marketName: String? by lazy {
         prop("ro.vendor.oplus.market.name") ?: prop("ro.product.marketname") ?: prop("ro.oppo.market.name")
