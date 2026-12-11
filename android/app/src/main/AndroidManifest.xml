@@ -64,9 +64,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- 分享直达（分享面板最上面一排的 Mac、Magic） -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
-        <!-- 分享菜单里的「发送到 Mac」 -->
         <!-- 点「已收到」流体云：撤掉通知再打开文件，没有界面 -->
         <activity
             android:name=".OpenReceivedActivity"

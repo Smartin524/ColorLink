@@ -41,8 +41,12 @@ class ShareActivity : Activity() {
         // 复制文件要在界面结束前做完：别的 App 给的读取权限随界面一起失效。
         // 复制完立刻关掉这个透明界面（它盖在屏幕上会挡住操作），等 Mac、发送都在后台做
         val app = applicationContext
-        // 点的是哪个入口：「发送到 Mac」只发给 Mac，「发送到 Magic」只发给另一台（Windows）
-        val toMac = intent.component?.className?.endsWith(".ShareToMagic") != true
+        // 点的是哪个入口：分享直达的「Mac / Magic」，或菜单里的「发送到 Mac / Magic」。
+        // 分享直达都由 ShareToMac 打开，靠快捷方式 ID 区分
+        val shortcut = intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID)
+        val toMac = if (shortcut != null) shortcut != ShareShortcuts.MAGIC
+        else intent.component?.className?.endsWith(".ShareToMagic") != true
+        ShareShortcuts.used(app, if (toMac) ShareShortcuts.MAC else ShareShortcuts.MAGIC)
         thread(name = "share") {
             val files = uris.mapNotNull { SharedFiles.add(app, it, intent.type) }
             main.post { finish() }
