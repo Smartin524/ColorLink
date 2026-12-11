@@ -68,6 +68,7 @@ class LinkService : Service() {
         }
         LinkCore.start(this)
         night = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        registerReceiver(screenOn, android.content.IntentFilter(Intent.ACTION_SCREEN_ON))
         show()
     }
 
@@ -86,12 +87,35 @@ class LinkService : Service() {
         night = now
         AppLog.i(TAG, "切换到${if (now == Configuration.UI_MODE_NIGHT_YES) "深色" else "浅色"}，稍后重发通知刷新图标")
         handler.removeCallbacksAndMessages(null)
-        for (delay in longArrayOf(2_000, 6_000)) {
-            handler.postDelayed({
-                val state = shown ?: return@postDelayed
-                if (state == Notifications.LinkState.ANNOUNCING) return@postDelayed
-                getSystemService(NotificationManager::class.java).notify(Notifications.ID_LINK, Notifications.link(this, state))
-            }, delay)
+        for (delay in longArrayOf(2_000, 6_000)) handler.postDelayed(::repost, delay)
+        // 定时切换多半发生在息屏时，通知栏要等亮屏才真正换主题：下次亮屏再发一次
+        repostOnScreenOn = true
+    }
+
+    /** 切换深浅色后还没在亮屏时重发过 */
+    private var repostOnScreenOn = false
+    private val screenOn = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            if (!repostOnScreenOn) return
+            repostOnScreenOn = false
+            handler.postDelayed(::repost, 1_500)
+        }
+    }
+
+    /**
+     * 撤掉再重发：原地更新时通知栏常常沿用缓存的 App 图标，撤掉重发才会按当前深浅色重新取。
+     * 流体云弹出期间不动它，几秒后降级时自然会重发
+     */
+    private fun repost() {
+        val state = shown ?: return
+        if (state == Notifications.LinkState.ANNOUNCING) return
+        val notification = Notifications.link(this, state)
+        try {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            startForeground(Notifications.ID_LINK, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        } catch (e: Exception) {
+            AppLog.w(TAG, "重发通知失败，改为原地更新", e)
+            getSystemService(NotificationManager::class.java).notify(Notifications.ID_LINK, notification)
         }
     }
 
@@ -138,6 +162,7 @@ class LinkService : Service() {
     // 核心（LinkCore）留在进程里继续运行，由通知监听保活
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        runCatching { unregisterReceiver(screenOn) }
         AppLog.i(TAG, "前台服务已停止，通知栏不再显示")
         super.onDestroy()
     }
