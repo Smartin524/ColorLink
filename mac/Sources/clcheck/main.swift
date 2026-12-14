@@ -328,8 +328,8 @@ if trigger {
     while let ev = try await iterator.next() {
         if case .screenshot(let item) = ev {
             ok("收到截图事件 \(item.name)（\(ms(since: t))）")
-            let url = try await client.download(item, to: AppDirs.downloads)
-            guard Clipboard.copy(url) else { fail("写入剪贴板失败") }
+            let data = try await client.screenshotData(item)
+            guard Clipboard.copy(data) else { fail("写入剪贴板失败") }
             let types = NSPasteboard.general.types ?? []
             ok("已写入剪贴板（\(types.contains(.png) ? "PNG" : "")\(types.contains(.tiff) ? " + TIFF" : "")），从截图到可粘贴共 \(ms(since: t))")
             break
@@ -354,8 +354,8 @@ if trigger {
 print("\n全部通过 ✅")
 
 enum Clipboard {
-    static func copy(_ url: URL) -> Bool {
-        guard let image = NSImage(contentsOf: url), let tiff = image.tiffRepresentation else { return false }
+    static func copy(_ data: Data) -> Bool {
+        guard let image = NSImage(data: data), let tiff = image.tiffRepresentation else { return false }
         let item = NSPasteboardItem()
         item.setData(tiff, forType: .tiff)
         if let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {

@@ -80,6 +80,16 @@ public class EndpointTests
 public class EventDecodeTests
 {
     [Fact]
+    public void DecodesOptionalShareReceipts()
+    {
+        var clipboard = Assert.IsType<PhoneEvent.Clipboard>(PhoneClient.Decode("clipboard", """{"text":"中文","receipt":"r1"}"""));
+        Assert.Equal("r1", clipboard.Receipt);
+        var files = Assert.IsType<PhoneEvent.Shared>(PhoneClient.Decode("shared", """{"items":[],"receipt":"r2"}"""));
+        Assert.Equal("r2", files.Receipt);
+        Assert.Null(Assert.IsType<PhoneEvent.Clipboard>(PhoneClient.Decode("clipboard", """{"text":"旧版"}""")).Receipt);
+    }
+
+    [Fact]
     public void DecodesAllEvents()
     {
         Assert.IsType<PhoneEvent.Hello>(PhoneClient.Decode("hello", """{"deviceId":"x","name":"n","model":"m","android":"15","battery":50,"charging":false,"dnd":"all"}"""));

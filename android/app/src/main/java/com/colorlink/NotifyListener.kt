@@ -115,10 +115,13 @@ class NotifyListener : NotificationListenerService() {
             val nm = l.getSystemService(NotificationManager::class.java)
             val id = Prefs.sp(l).getString("dndRule", null)
             val rule = id?.let { nm.getAutomaticZenRule(it) }
-            AppLog.w(
-                TAG,
-                "免打扰没改成：当前 ${dndMode()}，规则 ${if (rule == null) "无" else "enabled=${rule.isEnabled} state=${nm.getAutomaticZenRuleState(id)}"}",
-            )
+            val status = when {
+                rule == null -> "无"
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM ->
+                    "enabled=${rule.isEnabled} state=${nm.getAutomaticZenRuleState(id)}"
+                else -> "enabled=${rule.isEnabled}"
+            }
+            AppLog.w(TAG, "免打扰没改成：当前 ${dndMode()}，规则 $status")
         }
 
         fun enabled(ctx: Context): Boolean =

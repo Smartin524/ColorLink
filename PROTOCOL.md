@@ -58,7 +58,8 @@ ColorOS 锁屏后，Wi-Fi 芯片会过滤组播包，手机收不到 Mac 发来�
 | `GET /api/media?kind=image\|video\|audio&offset=0&limit=200` | 按加入时间倒序分页：`{"total","items":[MediaItem]}`。加 `&sort=recent` 改按拍摄时间倒序（没有拍摄时间的按加入时间），Mac 面板的最近照片用它；旧版手机忽略这个参数 |
 | `GET /api/thumb?kind=&id=&v=<modified>&size=256` | JPEG 缩略图。手机端提前生成并缓存在磁盘上，`v` 变了就重新生成 |
 | `GET /api/file?kind=&id=` | 原文件，支持 `Range`（视频可以边下边播、随意拖动） |
-| `GET /api/events?name=<电脑名>` | Server-Sent Events 长连接，见下。可以好几台电脑同时连：手机按 `name` 区分电脑（同名的连接算一台），显示在首页、流体云和通知里；收文件、删照片时按来源 IP 认出是哪台。每台电脑要用不同的名字 |
+| `GET /api/events?name=<电脑名>&clientId=<UUID>&platform=macOS&receipts=1` | SSE 长连接。电脑在本机持久化 UUID，平台为 `macOS` 或 `windows`。手机按 UUID 识别设备，允许重名。备注仅保存在手机上。收文件、删照片时仍按来源 IP 显示电脑名。 |
+| `POST /api/receipt?id=<receipt>&ok=true` | 分享回执，使用与其他接口相同的认证。成功为 `true`，失败为 `false`。重复或迟到的回执会被忽略。 |
 | `POST /api/upload?name=<文件名>&mime=<类型>&batch=<批次>&index=<序号>&count=<总数>` | Mac 发文件到手机，请求体是文件内容（需带 `Content-Length`）。图片存进 `Pictures/ColorLink`，视频 `Movies/ColorLink`，音频 `Music/ColorLink`，其他 `Download/ColorLink`。一次拖过来的多个文件共用一个 `batch`，`index` 从 0 数起，手机收完最后一个才提示「已收到 N 个文件」（不带这三个参数当作单个文件）；返回保存后的 `MediaItem` |
 | `GET /api/shared?id=<id>` | 取分享菜单发来的文件（见 `shared` 事件） |
 | `GET /api/dnd` | 当前免打扰档位 `{"mode"}`；手机没开通知使用权时 `503` |
@@ -79,13 +80,19 @@ ColorOS 锁屏后，Wi-Fi 芯片会过滤组播包，手机收不到 Mac 发来�
 | 事件 | data |
 |---|---|
 | `hello` | 同 `/api/info` |
-| `screenshot` | `MediaItem`。手机刚截了一张图，Mac 下载后放进剪贴板 |
+| `screenshot` | `MediaItem`。手机刚截了一张图，开启自动复制的电脑在内存中读取图片并写入剪贴板，不保存原图文件 |
 | `media` | `MediaItem`。手机多了一张普通照片（拍照、保存、Mac 发来的图），Mac 刷新「最近照片」 |
 | `notification` | `{"key","pkg","app","sms","title","text","time"}`。转发手机上会响的通知（静默通道、常驻、分组摘要不发），微信和系统通知除外；同一条 2 分钟内去重。`sms` 标记来自短信 App（默认短信 App 加常见短信包名），Mac 只在短信里识别验证码 |
 | `dnd` | `{"mode":"all"\|"priority"\|"alarms"\|"none"}`，免打扰档位变了（手机上手动改的，或 Mac 改完系统回调）。四档对应安卓的中断过滤：全部 / 仅优先 / 仅闹钟 / 完全静音 |
-| `clipboard` | `{"text"}`，在手机上用分享菜单「发送到 Mac / Windows」或分享直达里的某台电脑时发出 |
-| `shared` | `{"items":[{"id","name","mime","size"}]}`，在手机上用分享菜单把图片 / 文件「发送到 Mac / Windows」或分享直达里的某台电脑时发出；电脑用 `GET /api/shared?id=` 取文件（手机保留一小时）。手机分享菜单里有「发送到 Mac」「发送到 Windows」两个入口，`clipboard` 和 `shared` 只发给对应系统的电脑；分享面板最上面一排的分享直达是最近连过的 4 台电脑（用事件流 `?name=` 带的名字），只发给那一台。手机按事件流请求的 User-Agent 认 Mac（macOS 的网络库会带 `Darwin`），其余都当作 Windows |
+| `clipboard` | `{"text","receipt"?}`，文字写入剪贴板后确认。 |
+| `shared` | `{"items":[{"id","name","mime","size"}],"receipt"?}`，电脑通过 `GET /api/shared?id=` 下载，所有文件保存成功后确认。手机缓存保留一小时。 |
 | `power` | `{"charging":true,"battery":85}`，插上 / 拔掉电源时发出。Mac 只在手机充电时在后台补缩略图，靠它开始和停下，不定时请求 `/api/info` |
+
+### 分享目标与回执
+
+- 「发送到 Mac / Windows」发给该平台的所有在线电脑，分享直达按设备 ID 只发给一台。同一设备同时有多个连接时，分享只投递到最新连接。
+- 声明 `receipts=1` 的每台设备获得独立的随机回执 ID。文字回执等待 15 秒。文件分享先等 30 秒，开始传输后每次写出数据都会刷新 120 秒的空闲计时，传输总时长不限。进度按同批文件向各接收端写出的字节合计，100% 时仍等待电脑保存确认。队列已满记为失败，超时和不支持回执的旧客户端显示未确认。
+- 旧客户端未提供 UUID 时，手机临时按平台、IP 和电脑名识别。未提供平台时才按 User-Agent 中是否包含 `Darwin` 区分 Mac 和 Windows。设备 ID 负责路由，认证仍使用配对令牌。
 
 ## 省电约定
 

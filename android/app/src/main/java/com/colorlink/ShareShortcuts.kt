@@ -8,42 +8,39 @@ import android.graphics.drawable.Icon
 
 private const val TAG = "ColorLink.Shortcuts"
 
-/**
- * 分享直达：在系统分享面板最上面一排放连过的电脑（最近 4 台，用电脑自己的名字），
- * 点了直接发给那一台，不用再往下找「发送到 Mac / Windows」。
- * 对应 res/xml/shortcuts.xml 里的 share-target。电脑名来自电脑连事件流时带的 ?name
- */
+/** 快捷方式 ID 只使用设备身份。备注和系统名均可变，不参与路由。 */
 object ShareShortcuts {
-    private const val PREFIX = "pc:"
+    private const val PREFIX = "device:"
     private const val MAX = 4
-    private const val KEY = "shareComputers"
+    private const val KEY = "recentComputerIds"
     private const val CATEGORY = "com.colorlink.category.SEND_TO_COMPUTER"
 
-    /** 旧版按类型发布的两个直达（mac / magic），启动时撤掉 */
-    private val LEGACY = listOf("mac", "magic")
+    fun idOf(shortcut: String) = shortcut.takeIf { it.startsWith(PREFIX) }?.removePrefix(PREFIX)
 
-    /** 分享直达的快捷方式 ID → 电脑名；不是 ColorLink 发布的电脑直达时返回 null */
-    fun nameOf(shortcutId: String?): String? = shortcutId?.takeIf { it.startsWith(PREFIX) }?.removePrefix(PREFIX)
+    private fun known(ctx: Context) = Prefs.sp(ctx).getString(KEY, null)?.split(',').orEmpty()
 
-    private fun known(ctx: Context): List<String> =
-        Prefs.sp(ctx).getString(KEY, null)?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
+    fun label(ctx: Context, id: String) = Prefs.alias(ctx, id) ?: Prefs.sp(ctx).getString("systemName.$id", null)
 
-    /** 启动时：撤掉旧版的直达，按记下的电脑重新发布一遍 */
     fun publish(ctx: Context) {
         runCatching {
             val sm = ctx.getSystemService(ShortcutManager::class.java)
-            sm.removeLongLivedShortcuts(LEGACY)
+            val prefs = Prefs.sp(ctx)
+            val old = prefs.getString("shareComputers", null)?.lines().orEmpty().map { "pc:$it" }
+            sm.removeLongLivedShortcuts(old + listOf("mac", "magic"))
+            prefs.edit().remove("shareComputers").apply()
             push(ctx, sm, known(ctx))
         }.onFailure { AppLog.w(TAG, "发布分享直达失败", it) }
     }
 
-    /** 有电脑连上时调用：新连上的排到最前面，超过 4 台的撤掉 */
-    fun remember(ctx: Context, names: Collection<String>) {
-        if (names.isEmpty()) return
+    /** 只把新连接的电脑提前，断开其他电脑不影响排序。由 LinkCore 的单线程队列调用。 */
+    fun remember(ctx: Context, connected: List<Computer>, added: Set<String>, force: Boolean = false) {
         val old = known(ctx)
-        val now = (names.toList() + old.filter { it !in names }).take(MAX)
-        if (now == old) return
-        Prefs.sp(ctx).edit().putString(KEY, now.joinToString("\n")).apply()
+        val now = (connected.asReversed().map { it.id }.filter { it in added } + old).distinct().take(MAX)
+        val prefs = Prefs.sp(ctx)
+        if (!force && now == old && connected.all { prefs.getString("systemName.${it.id}", null) == it.systemName }) return
+        val editor = prefs.edit().putString(KEY, now.joinToString(","))
+        connected.forEach { editor.putString("systemName.${it.id}", it.systemName) }
+        editor.apply()
         runCatching {
             val sm = ctx.getSystemService(ShortcutManager::class.java)
             val dropped = (old - now.toSet()).map { PREFIX + it }
@@ -52,10 +49,11 @@ object ShareShortcuts {
         }.onFailure { AppLog.w(TAG, "更新分享直达失败", it) }
     }
 
-    private fun push(ctx: Context, sm: ShortcutManager, names: List<String>) {
-        names.forEachIndexed { rank, name ->
+    private fun push(ctx: Context, sm: ShortcutManager, ids: List<String>) {
+        ids.forEachIndexed { rank, id ->
+            val name = label(ctx, id) ?: return@forEachIndexed
             sm.pushDynamicShortcut(
-                ShortcutInfo.Builder(ctx, PREFIX + name)
+                ShortcutInfo.Builder(ctx, PREFIX + id)
                     .setShortLabel(name)
                     .setLongLabel("发送到 $name")
                     .setIcon(Icon.createWithResource(ctx, R.mipmap.ic_launcher))
@@ -69,8 +67,8 @@ object ShareShortcuts {
         }
     }
 
-    /** 用过的排到前面 */
-    fun used(ctx: Context, name: String) {
-        runCatching { ctx.getSystemService(ShortcutManager::class.java).reportShortcutUsed(PREFIX + name) }
+    /** 向系统报告快捷方式的使用情况 */
+    fun used(ctx: Context, id: String) {
+        runCatching { ctx.getSystemService(ShortcutManager::class.java).reportShortcutUsed(PREFIX + id) }
     }
 }

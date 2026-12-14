@@ -50,6 +50,13 @@ class Api(
             "/api/thumb" -> transfer { thumb(req) }
             "/api/file" -> transfer { file(req) }
             "/api/events" -> events(req)
+            "/api/receipt" -> {
+                if (req.method != "POST") return Response.text(405, "POST required")
+                val id = req.q("id") ?: return Response.text(400, "missing id")
+                val ok = req.q("ok")?.toBooleanStrictOrNull() ?: return Response.text(400, "missing status")
+                ShareDelivery.confirm(id, ok)
+                Response.text(200, "ok")
+            }
             "/api/upload" -> transfer { upload(req) }
             "/api/trash" -> trash(req)
             "/api/shared" -> transfer { shared(req) }
@@ -193,7 +200,7 @@ class Api(
         return Response(
             200,
             mutableMapOf("Content-Type" to entry.mime, "Content-Disposition" to "attachment; filename*=UTF-8''$name"),
-            Response.Body.Stream(entry.file.inputStream(), entry.file.length()),
+            Response.Body.Stream(entry.file.inputStream(), entry.file.length()) { entry.sent.addAndGet(it.toLong()) },
         )
     }
 
@@ -201,13 +208,14 @@ class Api(
         val name = req.q("name")?.takeIf { it.isNotBlank() } ?: req.remote.hostAddress ?: "电脑"
         // 记下电脑的地址，手机下次醒来时直接给它敲门
         val addr = req.remote
-        if (addr is java.net.Inet4Address && !addr.isLoopbackAddress) addr.hostAddress?.let { Prefs.setLastMac(ctx, it) }
-        // macOS 的网络库发的 User-Agent 带 Darwin；Windows 那台不带
-        val mac = req.header("user-agent")?.contains("Darwin") == true
-        return eventStream(name, addr, mac)
+        if (addr is java.net.Inet4Address && !addr.isLoopbackAddress) addr.hostAddress?.let { Prefs.setLastComputer(ctx, it) }
+        val platform = Platform.parse(req.q("platform"), req.header("user-agent"))
+        val id = Computer.identity(req.q("clientId"), platform, addr.hostAddress, name)
+        val computer = Computer(id, name, platform, addr.hostAddress, System.currentTimeMillis(), Prefs.alias(ctx, id))
+        return eventStream(computer, req.q("receipts") == "1")
     }
 
-    private fun eventStream(name: String, address: java.net.InetAddress?, mac: Boolean) = Response(
+    private fun eventStream(computer: Computer, receipts: Boolean) = Response(
         200,
         mutableMapOf(
             "Content-Type" to "text/event-stream; charset=utf-8",
@@ -216,7 +224,7 @@ class Api(
             "X-Content-Type-Options" to "nosniff",
         ),
         Response.Body.Streaming { out ->
-            val sub = EventBus.subscribe(name, address, mac)
+            val sub = EventBus.subscribe(computer, receipts)
             val q = sub.queue
             try {
                 out.write("event: hello\ndata: ${info()}\n\n".toByteArray())

@@ -42,17 +42,40 @@ sealed class Platform : IPlatform
         if (_notificationsReady) AppNotificationManager.Default.Unregister();
     }
 
+    public async Task<bool> CopyImageAsync(byte[] data)
+    {
+        try
+        {
+            using var stream = new InMemoryRandomAccessStream();
+            using var writer = new DataWriter(stream);
+            writer.WriteBytes(data);
+            await writer.StoreAsync();
+            writer.DetachStream();
+            stream.Seek(0);
+            return CopyBitmap(RandomAccessStreamReference.CreateFromStream(stream));
+        }
+        catch (Exception e)
+        {
+            AppLog.Write($"截图写入剪贴板失败：{e.Message}");
+            return false;
+        }
+    }
+
+    static bool CopyBitmap(RandomAccessStreamReference bitmap)
+    {
+        var package = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
+        package.SetBitmap(bitmap);
+        Clipboard.SetContent(package);
+        Clipboard.Flush();
+        return true;
+    }
+
     public async Task<bool> CopyImageAsync(string path)
     {
         try
         {
             var file = await StorageFile.GetFileFromPathAsync(path);
-            var package = new DataPackage { RequestedOperation = DataPackageOperation.Copy };
-            // 图片数据（任何程序都能粘贴）；资源管理器里粘贴则得到文件
-            package.SetBitmap(RandomAccessStreamReference.CreateFromFile(file));
-            Clipboard.SetContent(package);
-            Clipboard.Flush();
-            return true;
+            return CopyBitmap(RandomAccessStreamReference.CreateFromFile(file));
         }
         catch (Exception e)
         {

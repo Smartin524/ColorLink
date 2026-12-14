@@ -10,13 +10,13 @@ import java.net.NetworkInterface
 private const val TAG = "ColorLink.Net"
 
 /**
- * 连过 Mac 的网络。蓝牙唤醒只在这些网络里（或开着热点时）扫描：咖啡店、公司这类 Mac 不在的地方不扫，
+ * 连过电脑的网络。蓝牙唤醒只在这些网络里（或开着热点时）扫描：咖啡店、公司这类电脑不在的地方不扫，
  * 既省电，也免得长时间后台扫描让 ColorOS 把 ColorLink 当成耗电应用结束掉。
  *
  * 用「网段 + 网关 + DNS」认网络，不需要定位权限（读 Wi-Fi 名称要定位）。
  * 别处碰巧完全一样的话只是多扫一会儿，没有坏处。一个都没记过时照旧：有局域网就扫。
  */
-object MacNetworks {
+object ComputerNetworks {
     private const val KEY = "macNetworks"
     private const val MAX = 8
 
@@ -38,18 +38,18 @@ object MacNetworks {
         }
     }
 
-    /** Mac 刚连上：它所在的那个 Wi-Fi 记下来（Mac 连的是手机热点就不用记） */
+    /**电脑刚连上：它所在的那个 Wi-Fi 记下来（Mac 连的是手机热点就不用记） */
     fun remember(ctx: Context) {
-        val mac = Prefs.lastMac(ctx)?.let { runCatching { InetAddress.getByName(it) }.getOrNull() } as? Inet4Address ?: return
-        val lan = wifiLans(ctx).firstOrNull { (toInt(mac) and it.mask) == it.network } ?: return
+        val address = Prefs.lastComputer(ctx)?.let { runCatching { InetAddress.getByName(it) }.getOrNull() } as? Inet4Address ?: return
+        val lan = wifiLans(ctx).firstOrNull { (toInt(address) and it.mask) == it.network } ?: return
         val known = known(ctx)
         if (lan.signature in known) return
         val updated = (known.toList() + lan.signature).takeLast(MAX).toSet()
         Prefs.sp(ctx).edit().putStringSet(KEY, updated).apply()
-        AppLog.i(TAG, "记住 Mac 所在的网络：${lan.signature}（共 ${updated.size} 个）")
+        AppLog.i(TAG, "记住电脑所在的网络：${lan.signature}（共 ${updated.size} 个）")
     }
 
-    /** 现在值不值得扫描蓝牙：在连过 Mac 的网络里，或者开着热点 */
+    /** 现在值不值得扫描蓝牙：在连过电脑的网络里，或者开着热点 */
     fun shouldScan(ctx: Context): Boolean {
         val known = known(ctx)
         if (known.isEmpty()) return hasLan()

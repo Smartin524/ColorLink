@@ -16,6 +16,7 @@ object Notifications {
     const val ID_LINK = 1
     private const val ID_TRANSFER = 2
     private const val ID_TRASH = 3
+    private const val ID_SENDING = 4
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
     private const val CH_IDLE = "idle"
@@ -138,6 +139,34 @@ object Notifications {
         b.setProgress(100, pct, fileProgress == null && count == 1)
         LiveUpdate.apply(ctx, b, shortText = "$pct%")
         ctx.getSystemService(NotificationManager::class.java).notify(ID_TRANSFER, b.build())
+    }
+
+    /** 发往电脑的每一批使用独立通知，避免与接收文件或其他分享互相覆盖。 */
+    fun sending(ctx: Context, batch: String, label: String, percent: Int?, result: String? = null) {
+        runCatching {
+            val manager = ctx.getSystemService(NotificationManager::class.java)
+            if (manager.getNotificationChannel(CH_CONNECTED) == null) createChannels(ctx)
+            val title = result ?: when (percent) {
+                null -> "等待 $label 接收"
+                100 -> "等待 $label 确认保存"
+                else -> "正在发送到 $label"
+            }
+            val builder = Notification.Builder(ctx, CH_CONNECTED)
+                .setSmallIcon(R.drawable.ic_link)
+                .setContentTitle(title)
+                .setShowWhen(false)
+                .setOnlyAlertOnce(true)
+                .setOngoing(result == null)
+                .setContentIntent(openApp(ctx))
+                .setTimeoutAfter(if (result == null) 150_000L else 15_000L)
+            if (result == null) {
+                builder.setCategory(Notification.CATEGORY_PROGRESS)
+                    .setProgress(100, percent ?: 0, percent == null)
+                if (percent != null) builder.setContentText("$percent%")
+                LiveUpdate.apply(ctx, builder, percent?.let { "$it%" })
+            }
+            manager.notify(batch, ID_SENDING, builder.build())
+        }.onFailure { AppLog.w(TAG, "显示发送进度失败", it) }
     }
 
     /** 一个文件收完。不是这批的最后一个就继续显示进度；最后一个收完弹「已收到」 */

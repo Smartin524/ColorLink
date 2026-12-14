@@ -124,6 +124,22 @@ public sealed class Settings
         catch { _data = []; }
     }
 
+    public string ComputerId
+    {
+        get
+        {
+            lock (_gate)
+            {
+                if (Guid.TryParse(_data["computerId"]?.GetValue<string>(), out var existing))
+                    return existing.ToString("D");
+                var id = Guid.NewGuid().ToString("D");
+                _data["computerId"] = id;
+                Save();
+                return id;
+            }
+        }
+    }
+
     public bool GetBool(string key, bool fallback)
     {
         lock (_gate) return _data[key]?.GetValue<bool>() ?? fallback;

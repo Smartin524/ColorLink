@@ -7,6 +7,7 @@ namespace ColorLink.Core;
 public interface IPlatform
 {
     Task<bool> CopyImageAsync(string path);
+    Task<bool> CopyImageAsync(byte[] data);
     Task<bool> CopyFilesAsync(IReadOnlyList<string> paths);
     void CopyText(string text);
     /// <param name="reveal">点通知时在资源管理器里显示的文件</param>
@@ -155,6 +156,19 @@ public sealed class LinkController : INotifyPropertyChanged
     /// <summary>发送文件到手机的进度提示；null 表示空闲</summary>
     public string? Transfer { get => _transfer; private set => Set(ref _transfer, value); }
 
+    Guid _currentSend;
+    readonly Dictionary<Guid, (long Done, long Total)> _incoming = [];
+    int? _receivingPercent;
+    public int? ReceivingPercent { get => _receivingPercent; private set => Set(ref _receivingPercent, value); }
+
+    static int Percent(double done, double total) => (int)Math.Clamp(100 * done / Math.Max(1, total), 0, 99);
+
+    void UpdateReceivingPercent()
+    {
+        ReceivingPercent = _incoming.Count == 0 ? null : Percent(
+            _incoming.Values.Sum(p => (double)p.Done), _incoming.Values.Sum(p => (double)p.Total));
+    }
+
     bool _paused;
     public bool Paused { get => _paused; private set => Set(ref _paused, value); }
 
@@ -242,12 +256,25 @@ public sealed class LinkController : INotifyPropertyChanged
 
     public void Forget()
     {
-        if (Device is { } d)
+        if ((Device ?? PairedStore.All().FirstOrDefault()) is { } d)
         {
             PairedStore.Remove(d.DeviceId);
+            _knocked.Remove(d.DeviceId);
+            Device = null;
+            Library = null;
+            Thumbs = null;
+            Info = null;
+            ConnectionId = Guid.NewGuid();
             AppLog.Write($"取消和「{d.Name}」的配对");
         }
         _streamCts?.Cancel();
+        _syncCts?.Cancel();
+        _prefetchCts?.Cancel();
+        Client?.Dispose();
+        Client = null;
+        Recent = [];
+        Dnd = null;
+        State = LinkState.Searching;
         Wake();
     }
 
@@ -321,7 +348,7 @@ public sealed class LinkController : INotifyPropertyChanged
             {
                 var info = await c.InfoAsync(TimeSpan.FromSeconds(4));
                 // 连接途中锁屏 / 睡眠：那时还没有事件流可断，这里不接着连，回到循环开头进入暂停
-                if (Paused)
+                if (Paused || !PairedStore.All().Any(saved => saved.DeviceId == phone.DeviceId && saved.Token == phone.Token))
                 {
                     c.Dispose();
                     continue;
@@ -351,13 +378,24 @@ public sealed class LinkController : INotifyPropertyChanged
 
                 _streamCts = new CancellationTokenSource();
                 await foreach (var ev in c.EventsAsync(_streamCts.Token))
-                    Handle(ev, c);
+                    if (Client == c && !_streamCts.IsCancellationRequested) Handle(ev, c);
             }
             catch (PhoneException e) when (e.Kind == PhoneErrorKind.Unauthorized)
             {
                 // 手机上点了「取消所有电脑的配对」
                 AppLog.Write("手机返回 401，已取消配对");
-                PairedStore.Remove(phone.DeviceId);
+                if (PairedStore.All().Any(saved => saved.DeviceId == phone.DeviceId && saved.Token == phone.Token))
+                {
+                    PairedStore.Remove(phone.DeviceId);
+                    if (Library?.DeviceId == phone.DeviceId)
+                    {
+                        Device = null;
+                        Library = null;
+                        Thumbs = null;
+                        Info = null;
+                        ConnectionId = Guid.NewGuid();
+                    }
+                }
                 LastEvent = "手机已取消配对，请重新配对";
             }
             catch (Exception) when (c.Pin.Mismatch)
@@ -484,11 +522,18 @@ public sealed class LinkController : INotifyPropertyChanged
 
             case PhoneEvent.Shared sh:
                 AppLog.Write($"收到手机分享的 {sh.Files.Count} 个文件");
-                _ = ReceiveSharedAsync(sh.Files, c);
+                _ = ReceiveSharedAsync(sh.Files, sh.Receipt, c);
                 break;
 
             case PhoneEvent.Clipboard cb:
-                _platform.CopyText(cb.Text);
+                try { _platform.CopyText(cb.Text); }
+                catch (Exception e)
+                {
+                    _ = c.ConfirmAsync(cb.Receipt, false);
+                    LastEvent = $"手机文字复制失败：{e.Message}";
+                    break;
+                }
+                _ = c.ConfirmAsync(cb.Receipt, true);
                 _platform.Notify("已收到手机发来的文字", cb.Text);
                 LastEvent = "手机文字已复制到剪贴板";
                 break;
@@ -499,12 +544,14 @@ public sealed class LinkController : INotifyPropertyChanged
     {
         try
         {
-            var path = await c.DownloadAsync(item, AppDirs.Downloads);
-            if (await _platform.CopyImageAsync(path))
+            var data = await c.ScreenshotDataAsync(item);
+            if (Client != c || !AutoCopyScreenshots) return;
+            if (await _platform.CopyImageAsync(data))
             {
-                _platform.Notify("截图已复制", "可以直接 Ctrl+V 粘贴", image: path, reveal: [path]);
+                _platform.Notify("截图已复制", "可以直接 Ctrl+V 粘贴");
                 LastEvent = "截图已复制到剪贴板";
             }
+            else LastEvent = "截图复制失败";
         }
         catch (Exception e)
         {
@@ -538,16 +585,49 @@ public sealed class LinkController : INotifyPropertyChanged
     }
 
     /// <summary>手机分享的所有文件直接存进「文档\Colorlink」，并放进剪贴板</summary>
-    async Task ReceiveSharedAsync(IReadOnlyList<SharedFile> files, PhoneClient c)
+    async Task ReceiveSharedAsync(IReadOnlyList<SharedFile> files, string? receipt, PhoneClient c)
     {
         var saved = new List<string>();
-        foreach (var f in files)
+        var batch = Guid.NewGuid();
+        long total = files.Sum(f => Math.Max(0, f.Size));
+        long completed = 0;
+        _incoming[batch] = (0, total);
+        UpdateReceivingPercent();
+        try
         {
-            try { saved.Add(await c.DownloadAsync(f, AppDirs.Downloads)); }
-            catch (Exception e) { AppLog.Write($"取分享的文件失败 {f.Name}：{e.Message}"); }
+            foreach (var f in files)
+            {
+                bool active = true;
+                var progress = new Progress<long>(bytes =>
+                {
+                    if (!active) return;
+                    _incoming[batch] = (completed + bytes, total);
+                    UpdateReceivingPercent();
+                });
+                try
+                {
+                    saved.Add(await c.DownloadAsync(f, AppDirs.Downloads, progress: progress));
+                    completed += f.Size;
+                }
+                catch (Exception e) { AppLog.Write($"取分享的文件失败 {f.Name}：{e.Message}"); }
+                finally
+                {
+                    active = false;
+                    _incoming[batch] = (completed, total);
+                    UpdateReceivingPercent();
+                }
+            }
         }
+        finally
+        {
+            _incoming.Remove(batch);
+            UpdateReceivingPercent();
+        }
+        _ = c.ConfirmAsync(receipt, saved.Count > 0 && saved.Count == files.Count);
+        if (Client != c) return;
         if (saved.Count == 0)
         {
+            _platform.Notify("接收文件失败", "请检查连接和可用空间");
             LastEvent = "手机分享的文件没取到";
             return;
         }
@@ -566,7 +646,11 @@ public sealed class LinkController : INotifyPropertyChanged
     public async Task RefreshRecentAsync()
     {
         if (Client is not { } c) return;
-        try { Recent = (await c.MediaAsync(MediaKind.Image, 0, 3, recent: true)).Items; }
+        try
+        {
+            var page = await c.MediaAsync(MediaKind.Image, 0, 3, recent: true);
+            if (Client == c) Recent = page.Items;
+        }
         catch { /* 下次再说 */ }
     }
 
@@ -577,6 +661,7 @@ public sealed class LinkController : INotifyPropertyChanged
         try
         {
             var info = await c.InfoAsync(TimeSpan.FromSeconds(5));
+            if (Client != c) return;
             Info = info;
             Dnd = DndModeExtensions.Parse(info.Dnd);
             UpdatePrefetch();
@@ -594,6 +679,7 @@ public sealed class LinkController : INotifyPropertyChanged
         try
         {
             var actual = await c.SetDndAsync(target);
+            if (Client != c) return;
             Dnd = actual;
             if (actual.IsOn() == target.IsOn())
             {
@@ -695,8 +781,9 @@ public sealed class LinkController : INotifyPropertyChanged
     {
         if (LocalCopy(item) is { } local) return local;
         var c = Client ?? throw new PhoneException(PhoneErrorKind.StreamEnded);
+        var key = DownloadKey(item);
         var path = await c.DownloadAsync(item, dir);
-        _downloads[DownloadKey(item)] = path;
+        _downloads[key] = path;
         _settings.SetMap("downloads", _downloads);
         Raise("Downloads");
         return path;
@@ -724,10 +811,13 @@ public sealed class LinkController : INotifyPropertyChanged
         }
     }
 
+    string OriginalDirectory(MediaItem item) =>
+        Path.Combine(AppDirs.Caches, "originals", PhoneClient.SafeFileName(Device?.DeviceId ?? Library?.DeviceId ?? ""), item.CacheKey);
+
     public string? CachedOriginal(MediaItem item)
     {
         if (LocalCopy(item) is { } local) return local;
-        var path = Path.Combine(AppDirs.Caches, "originals", item.CacheKey, PhoneClient.SafeFileName(item.Name));
+        var path = Path.Combine(OriginalDirectory(item), PhoneClient.SafeFileName(item.Name));
         return File.Exists(path) ? path : null;
     }
 
@@ -736,7 +826,7 @@ public sealed class LinkController : INotifyPropertyChanged
     {
         if (CachedOriginal(item) is { } local) return local;
         var c = Client ?? throw new PhoneException(PhoneErrorKind.StreamEnded);
-        var dir = Path.Combine(AppDirs.Caches, "originals", item.CacheKey);
+        var dir = OriginalDirectory(item);
         var cached = Path.Combine(dir, PhoneClient.SafeFileName(item.Name));
         var tmp = await c.DownloadAsync(item, Path.Combine(AppDirs.Caches, "originals", "tmp"));
         Directory.CreateDirectory(dir);
@@ -781,24 +871,31 @@ public sealed class LinkController : INotifyPropertyChanged
     /// <summary>把拖进来的文件发给手机。文件夹会被跳过。</summary>
     public async Task SendAsync(IReadOnlyList<string> paths)
     {
+        var files = paths.Where(File.Exists).ToList();
+        if (files.Count == 0) return;
+        var batch = _currentSend = Guid.NewGuid();
         if (Client is not { } c)
         {
             Transfer = "手机未连接";
             await Task.Delay(1500);
-            Transfer = null;
+            if (_currentSend == batch) Transfer = null;
             return;
         }
-        var files = paths.Where(File.Exists).ToList();
-        if (files.Count == 0) return;
         int done = 0;
-        var batch = Guid.NewGuid().ToString();
         for (int i = 0; i < files.Count; i++)
         {
             var name = Path.GetFileName(files[i]);
-            Transfer = files.Count == 1 ? $"正在发送 {name}…" : $"正在发送 {i + 1}/{files.Count}…";
+            var label = files.Count == 1 ? "正在发送" : $"正在发送 {i + 1}/{files.Count}";
+            bool active = true;
             try
             {
-                await c.UploadAsync(files[i], batch: (batch, i, files.Count));
+                var size = new FileInfo(files[i]).Length;
+                if (_currentSend == batch) Transfer = size > 0 ? $"{label} 0%" : $"{label}…";
+                var progress = new Progress<long>(bytes =>
+                {
+                    if (active && _currentSend == batch && size > 0) Transfer = $"{label} {Percent(bytes, size)}%";
+                });
+                await c.UploadAsync(files[i], batch: (batch.ToString(), i, files.Count), progress: progress);
                 done++;
             }
             catch (Exception e)
@@ -806,13 +903,15 @@ public sealed class LinkController : INotifyPropertyChanged
                 LastEvent = $"发送 {name} 失败：{e.Message}";
                 AppLog.Write($"发送文件失败：{e.Message}");
             }
+            finally { active = false; }
         }
+        if (_currentSend != batch) return;
         Transfer = done == files.Count ? "已发送到手机 ✓" : $"已发送 {done}/{files.Count}";
         AppLog.Write($"发送文件到手机：成功 {done}/{files.Count}");
         LastEvent = Transfer;
         await RefreshRecentAsync();
         await Task.Delay(1500);
-        Transfer = null;
+        if (_currentSend == batch) Transfer = null;
     }
 
     // MARK: 诊断日志

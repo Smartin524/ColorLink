@@ -3,6 +3,8 @@ package com.colorlink
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
+import android.widget.EditText
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -64,36 +66,44 @@ class MainActivity : Activity() {
     private var swipeArmed = false
     private lateinit var connectionSwitch: Switch
     private lateinit var keepAliveSwitch: Switch
-    private lateinit var runText: TextView
-    /** 大链环下面一行：连着的电脑的名字 */
+    private lateinit var connectionRow: SettingsRow
+    private lateinit var openSettings: View
+    private lateinit var closeSettings: View
+    private val deviceRows = mutableMapOf<String, SettingsRow>()
+    /** 首页链环下的连接状态或电脑名称 */
     private lateinit var computersLine: TextView
     /** 「已连接的电脑」：每台一行，名字、地址、连了多久 */
-    private lateinit var computersTitle: View
     private lateinit var computersCard: LinearLayout
     private var shownComputers: List<String>? = null
     private lateinit var codeText: TextView
     /** 运行条件：只显示不满足的项，全部满足时整块隐藏 */
-    private class Condition(val key: String, val view: View, val ok: () -> Boolean)
+    private enum class Group(val title: String) {
+        ACCESS("应用权限"), SYSTEM("后台与网络"),
+    }
+    private val expanded = mutableSetOf<Group>()
+    private class Condition(val key: String, val group: Group, val view: SettingsRow, val ok: () -> Boolean)
     private val conditions = mutableListOf<Condition>()
-    private lateinit var conditionsTitle: View
     private lateinit var conditionsCard: LinearLayout
     private var shownConditions: List<String>? = null
     private lateinit var codeCard: View
-    private lateinit var pairRowTitle: TextView
+    private lateinit var pairDivider: View
+    private lateinit var pairRow: SettingsRow
+    private lateinit var forgetRow: SettingsRow
+    private lateinit var forgetDivider: View
     /** 配对过之后配对码默认收起，点「配对新电脑」才显示 */
     private var showCode = false
 
-    // 配色：跟随系统日间 / 暗色，强调色取系统主题色
+    // 配色跟随日间 / 暗色，主色与链环标志一致。
     private val night by lazy {
         resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     }
     private val bg by lazy { if (night) Color.BLACK else 0xFFF2F3F5.toInt() }
     private val card by lazy { if (night) 0xFF1C1C1E.toInt() else Color.WHITE }
     private val primary by lazy { if (night) Color.WHITE else 0xFF111111.toInt() }
-    private val secondary by lazy { if (night) 0xFF8E8E93.toInt() else 0xFF6B6B70.toInt() }
+    private val secondary by lazy { if (night) 0xFFADB6C5.toInt() else 0xFF606978.toInt() }
     private val divider by lazy { if (night) 0xFF2C2C2E.toInt() else 0xFFE5E5EA.toInt() }
     private val accent by lazy {
-        getColor(android.R.color.system_accent1_500)
+        if (night) 0xFF82BBFF.toInt() else 0xFF0966DE.toInt()
     }
     private val green = 0xFF34C759.toInt()
     private val red = 0xFFFF453A.toInt()
@@ -101,6 +111,12 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppLog.init(this)
+        if (savedInstanceState != null) {
+            collapse = if (savedInstanceState.getBoolean("settingsVisible")) 1f else 0f
+            showCode = savedInstanceState.getBoolean("showCode")
+            val groups = savedInstanceState.getStringArray("openGroups").orEmpty()
+            expanded.addAll(Group.entries.filter { it.name in groups })
+        }
         // 清单里已设 excludeFromRecents，但覆盖安装前就存在的旧任务不会自动带上这个标记，这里再标一次
         getSystemService(android.app.ActivityManager::class.java).appTasks.forEach { it.setExcludeFromRecents(true) }
         actionBar?.hide()
@@ -118,14 +134,10 @@ class MainActivity : Activity() {
             setPadding(dp(16), 0, dp(16), dp(24))
         }
         root.addView(connectionCard())
-        computersTitle = sectionTitle("已连接的电脑")
-        root.addView(computersTitle)
         computersCard = card(padding = 0)
         root.addView(computersCard)
         codeCard = codeCard()
         root.addView(codeCard)
-        conditionsTitle = sectionTitle("需要处理")
-        root.addView(conditionsTitle)
         conditionsCard = conditionsCard()
         root.addView(conditionsCard)
         root.addView(settingsCard())
@@ -150,9 +162,24 @@ class MainActivity : Activity() {
             addView(header, android.widget.FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             ))
+            openSettings = label("连接设置", 15f, secondary).apply {
+                gravity = Gravity.CENTER
+                minimumHeight = dp(56)
+                minimumWidth = dp(116)
+                setOnClickListener { animateCollapse(1f) }
+            }
+            closeSettings = arrow(90f, 48).apply {
+                contentDescription = "返回首页"
+                setOnClickListener { animateCollapse(0f) }
+            }
+            addView(openSettings, android.widget.FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+            addView(closeSettings, android.widget.FrameLayout.LayoutParams(dp(48), dp(48), Gravity.TOP or Gravity.START))
             // Android 15 起强制全面屏：内容避开状态栏和导航栏
             setOnApplyWindowInsetsListener { _, insets ->
                 val bars = insets.getInsets(WindowInsets.Type.systemBars())
+                (openSettings.layoutParams as android.widget.FrameLayout.LayoutParams).bottomMargin = bars.bottom + dp(22)
+                (closeSettings.layoutParams as android.widget.FrameLayout.LayoutParams).topMargin = bars.top + dp(4)
                 insetTop = bars.top
                 insetBottom = bars.bottom
                 scroll.setPadding(0, bars.top + dp(64), 0, bars.bottom)
@@ -166,6 +193,13 @@ class MainActivity : Activity() {
         root.requestFocus()
         setContentView(screen)
         startAll()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("settingsVisible", collapse >= 0.5f)
+        outState.putBoolean("showCode", showCode)
+        outState.putStringArray("openGroups", expanded.map { it.name }.toTypedArray())
+        super.onSaveInstanceState(outState)
     }
 
     override fun onResume() {
@@ -206,7 +240,6 @@ class MainActivity : Activity() {
 
     // region 卡片
 
-    /** 第一屏：正中间是图标、名字和状态小灯（绿：已连接；灰：待命中；红：没在运行），底部一个下滑提示 */
     /** 浮层标志：链环（不加底板，融在背景里）+ 名字和状态小灯 */
     private fun header() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
@@ -260,6 +293,11 @@ class MainActivity : Activity() {
         header.scaleY = s
         nameRow.alpha = (1f - c * 2.5f).coerceIn(0f, 1f)
         computersLine.alpha = nameRow.alpha
+        openSettings.alpha = nameRow.alpha
+        openSettings.visibility = if (c < 0.4f) View.VISIBLE else View.INVISIBLE
+        header.importantForAccessibility = if (c > 0.5f) View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        closeSettings.alpha = e
+        closeSettings.visibility = if (c > 0.6f) View.VISIBLE else View.INVISIBLE
         topBar.alpha = ((c - 0.5f) / 0.5f).coerceIn(0f, 1f)
         // 设置从屏幕下方升上来
         scroll.translationY = (1f - e) * screenH * 0.6f
@@ -336,12 +374,14 @@ class MainActivity : Activity() {
     private fun codeCard() = card().apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
-        addView(label("配对码", 15f, secondary).apply {
+        addView(label("配对码", 16f, primary).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         })
         codeText = label("", 26f, primary, bold = true).apply {
             typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
-            letterSpacing = 0.12f
+            letterSpacing = 0.08f
+            setSingleLine()
+            setAutoSizeTextTypeUniformWithConfiguration(16, 26, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
         }
         addView(codeText)
     }
@@ -374,7 +414,7 @@ class MainActivity : Activity() {
             intArrayOf(),
         )
         thumbTintList = android.content.res.ColorStateList(states, intArrayOf(
-            0x66006DFF, 0x668E8E93, 0xFF006DFF.toInt(), if (night) 0xFFAEAEB2.toInt() else Color.WHITE,
+            0x66006DFF, 0x668E8E93, if (night) accent else 0xFF006DFF.toInt(), if (night) 0xFFAEAEB2.toInt() else Color.WHITE,
         ))
         trackTintList = android.content.res.ColorStateList(states, intArrayOf(
             0x33006DFF, 0x338E8E93, 0x66006DFF, if (night) 0xFF48484A.toInt() else 0xFFD1D1D6.toInt(),
@@ -392,40 +432,48 @@ class MainActivity : Activity() {
                 }
             }
         }
-        addView(row("连接电脑", trailing = connectionSwitch) { connectionSwitch.toggle() })
+        connectionRow = SettingsRow(context, "连接电脑", connectionSwitch) { connectionSwitch.toggle() }
+        addView(connectionRow)
     }
 
     private fun settingsCard() = card(padding = 0).apply {
-        runText = label("", 14f, secondary).apply {
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            gravity = Gravity.END
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f)
-        }
-        addView(row("状态", trailing = runText))
-        addView(separator())
-        addView(row("空闲保活", trailing = brandSwitch().apply {
-            keepAliveSwitch = this
+        keepAliveSwitch = brandSwitch().apply {
+            contentDescription = "空闲保活"
             isChecked = Prefs.keepAlive(this@MainActivity)
             setOnCheckedChangeListener { _, on ->
                 Prefs.setKeepAlive(this@MainActivity, on)
                 LinkService.refresh(this@MainActivity)
             }
-        }))
-        addView(separator())
-        addView(row("配对新电脑", titleColor = accent) {
-            if (!Prefs.connectionEnabled(this@MainActivity)) {
-                toast("请先打开「连接电脑」")
-                return@row
-            }
+        }
+        addView(SettingsRow(context, "空闲保活", keepAliveSwitch) {
+            if (keepAliveSwitch.isEnabled) keepAliveSwitch.toggle()
+        })
+        pairRow = SettingsRow(context, "配对新电脑") {
             showCode = !showCode
             refresh()
-        }.also { pairRowTitle = it.getChildAt(0) as TextView })
-        addView(separator())
-        addView(row("取消所有电脑的配对", titleColor = red) {
-            Prefs.resetToken(this@MainActivity)
-            toast("已取消，电脑需要重新配对")
-        })
+            if (showCode) scroll.post { scroll.smoothScrollTo(0, 0) }
+        }
+        pairRow.heading.setTextColor(accent)
+        pairDivider = separator()
+        addView(pairDivider)
+        addView(pairRow)
+        forgetDivider = separator()
+        addView(forgetDivider)
+        forgetRow = SettingsRow(context, "取消所有配对") {
+            AlertDialog.Builder(this@MainActivity)
+                .setTitle("取消所有电脑的配对？")
+                .setMessage("所有电脑会立即断开，下次连接时需要重新配对。")
+                .setNegativeButton("保留配对", null)
+                .setPositiveButton("取消所有配对") { _, _ ->
+                    LinkCore.stop()
+                    Prefs.resetToken(this@MainActivity)
+                    ConnectionControl.refresh(this@MainActivity)
+                    showCode = false
+                    refresh()
+                }.show()
+        }
+        forgetRow.heading.setTextColor(if (night) 0xFFFF8F88.toInt() else 0xFFC6352F.toInt())
+        addView(forgetRow)
     }
 
     // endregion
@@ -436,8 +484,8 @@ class MainActivity : Activity() {
         val enabled = Prefs.connectionEnabled(this)
         connectionSwitch.isChecked = enabled
         keepAliveSwitch.isEnabled = enabled
-        val connected = enabled && EventBus.count > 0
-        val computers = if (connected) EventBus.computers() else emptyList()
+        val computers = if (enabled) EventBus.computers() else emptyList()
+        val connected = computers.isNotEmpty()
         val names = computers.map { it.name }
         val running = enabled && LinkCore.running
         statusDot.background = dot(if (connected) green else if (running || !enabled) secondary else red, size = 10)
@@ -459,47 +507,70 @@ class MainActivity : Activity() {
             running -> "待命中"
             else -> "未运行"
         }
-        runText.text = buildString {
-            append(
-                when {
-                    !enabled -> "已关闭"
-                    names.size > 1 -> "已连接 ${names.size} 台电脑"
-                    connected -> names.firstOrNull() ?: "已连接"
-                    running -> "待命中"
-                    else -> "未运行"
-                },
-            )
-            if (running) append(" · ${formatUptime(LinkCore.uptimeMillis)}")
+        val status = when {
+            !enabled -> "连接已关闭"
+            connected -> "已连接 ${names.size} 台电脑"
+            running -> "等待电脑连接"
+            else -> "服务未运行"
         }
-        computersLine.text = names.joinToString("  ·  ")
-        computersLine.visibility = if (names.isEmpty()) View.GONE else View.VISIBLE
+        val separateLines = resources.configuration.run { fontScale > 1.3f || screenWidthDp < 360 }
+        val separator = if (separateLines) "\n" else " · "
+        connectionRow.describe(if (running) status + separator + "已运行 " + formatUptime(LinkCore.uptimeMillis) else status)
+        val caption = if (names.isEmpty()) status else names.joinToString("  ·  ")
+        if (computersLine.text != caption) computersLine.text = caption
         showComputers(computers)
 
         // 配对码：从没配对过就一直显示；配对过之后点「配对新电脑」才显示
         val code = Prefs.pairCode(this)
-        codeText.text = getString(R.string.pair_code, code.take(3), code.drop(3))
+        val digits = getString(R.string.pair_code, code.take(3), code.drop(3))
+        if (codeText.text != digits) codeText.text = digits
         val paired = Prefs.paired(this)
         codeCard.visibility = if (enabled && (!paired || showCode)) View.VISIBLE else View.GONE
-        pairRowTitle.text = if (paired && showCode) "收起配对码" else "配对新电脑"
+        pairRow.visibility = if (paired && enabled) View.VISIBLE else View.GONE
+        pairDivider.visibility = pairRow.visibility
+        forgetRow.visibility = if (paired) View.VISIBLE else View.GONE
+        forgetDivider.visibility = forgetRow.visibility
+        val pairTitle = if (paired && showCode) "收起配对码" else "配对新电脑"
+        if (pairRow.heading.text != pairTitle) pairRow.heading.text = pairTitle
 
-        // 运行条件：只列出不满足的；集合变了才重排，避免每秒重建
-        conditions.firstOrNull { it.key == "media" }?.let { condition ->
-            val title = (condition.view as LinearLayout).getChildAt(0) as TextView
-            title.text = if (granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED))
-                "照片与视频（仅部分可见，点此更改）" else "照片与视频（允许全部以自动同步）"
-        }
-        val pending = conditions.filter { enabled && !it.ok() }
+        conditions.firstOrNull { it.key == "media" }?.view?.describe(
+            if (granted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)) "仅可访问部分照片" else "允许访问全部照片以自动同步"
+        )
+        showConditions(conditions.filter { enabled && !it.ok() })
+    }
+
+    /** 用户展开的组在从系统设置返回后保持展开，已完成的项目自动移除。 */
+    private fun showConditions(pending: List<Condition>) {
         val keys = pending.map { it.key }
-        if (keys != shownConditions) {
-            shownConditions = keys
-            conditionsCard.removeAllViews()
-            pending.forEachIndexed { i, c ->
-                if (i > 0) conditionsCard.addView(separator())
-                conditionsCard.addView(c.view)
+        if (keys == shownConditions) return
+        shownConditions = keys
+        conditionsCard.removeAllViews()
+        conditionsCard.visibility = if (pending.isEmpty()) View.GONE else View.VISIBLE
+        for ((group, items) in pending.groupBy { it.group }) {
+            val open = group in expanded
+            val count = label("${items.size} 项待处理", 14f, secondary)
+            val end = LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(count)
+                addView(arrow(if (open) -90f else 90f, 30))
             }
-            val visible = if (pending.isEmpty()) View.GONE else View.VISIBLE
-            conditionsTitle.visibility = visible
-            conditionsCard.visibility = visible
+            val section = SettingsRow(this, group.title, end) {
+                if (open) expanded.remove(group) else expanded.add(group)
+                shownConditions = null
+                refresh()
+            }
+            section.stateDescription = if (open) "已展开" else "已收起"
+            if (conditionsCard.childCount > 0) conditionsCard.addView(separator())
+            conditionsCard.addView(section)
+            if (open) {
+                if (group == Group.SYSTEM) conditionsCard.addView(label("点按前往设置，完成后勾选", 13f, secondary).apply {
+                    setPadding(dp(18), 0, dp(18), dp(8))
+                })
+                for (item in items) {
+                    conditionsCard.addView(separator())
+                    conditionsCard.addView(item.view)
+                }
+            }
         }
     }
 
@@ -507,92 +578,92 @@ class MainActivity : Activity() {
 
     // region 行与小部件
 
-    /** 能自动检测的条件：不满足时显示，点一下去授权 / 去设置 */
     private fun auto(key: String, title: String, ok: () -> Boolean, onClick: () -> Unit) {
-        val icon = ImageView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(22), dp(22))
-            scaleType = ImageView.ScaleType.CENTER
-            setImageDrawable(dot(red, size = 10))
-        }
-        conditions += Condition(key, row(title, trailing = icon, onClick = onClick), ok)
+        val row = SettingsRow(this, title, trailing = arrow(), action = onClick)
+        conditions += Condition(key, Group.ACCESS, row, ok)
     }
 
-    /** ColorOS 不让查询的条件：点一下去设置，设好后勾上就不再显示 */
     private fun manual(key: String, title: String, onClick: () -> Unit) {
         val box = CheckBox(this).apply {
+            contentDescription = "已完成$title"
             buttonTintList = android.content.res.ColorStateList.valueOf(accent)
             setOnCheckedChangeListener { _, on -> Prefs.setConfirmed(this@MainActivity, key, on) }
         }
-        conditions += Condition(key, row(title, trailing = box, onClick = onClick)) { Prefs.confirmed(this, key) }
+        val row = SettingsRow(this, title, trailing = box, action = onClick)
+        conditions += Condition(key, Group.SYSTEM, row) { Prefs.confirmed(this, key) }
     }
 
-    /** 已连接的电脑：每台一行，左边绿灯和名字，右边地址和连了多久。没有电脑时整块隐藏 */
-    private fun showComputers(computers: List<EventBus.Computer>) {
-        computersTitle.visibility = if (computers.isEmpty()) View.GONE else View.VISIBLE
-        computersCard.visibility = computersTitle.visibility
+    private fun showComputers(computers: List<Computer>) {
+        computersCard.visibility = if (computers.isEmpty()) View.GONE else View.VISIBLE
+        val keys = computers.map { "${it.id}/${it.systemName}/${it.name}" }
+        if (keys != shownComputers) {
+            shownComputers = keys
+            computersCard.removeAllViews()
+            deviceRows.clear()
+            computers.forEach { computer ->
+                if (deviceRows.isNotEmpty()) computersCard.addView(separator())
+                val edit = label("备注", 14f, accent)
+                val row = SettingsRow(this, computer.name, edit) { editAlias(computer) }
+                deviceRows[computer.id] = row
+                computersCard.addView(row)
+            }
+        }
         val now = System.currentTimeMillis()
-        val texts = computers.map { c ->
-            listOfNotNull(c.address, "已连 ${formatUptime(now - c.since)}").joinToString(" · ")
-        }
-        // 每秒刷新：电脑没变时只改右边的文字，不重建
-        val keys = computers.map { it.name }
-        if (keys == shownComputers) {
-            var i = 0
-            for (v in 0 until computersCard.childCount) {
-                val row = computersCard.getChildAt(v) as? LinearLayout ?: continue
-                (row.getChildAt(row.childCount - 1) as TextView).text = texts[i++]
-            }
-            return
-        }
-        shownComputers = keys
-        computersCard.removeAllViews()
-        computers.forEachIndexed { i, c ->
-            if (i > 0) computersCard.addView(separator())
-            computersCard.addView(row(c.name, trailing = label(texts[i], 14f, secondary)).apply {
-                addView(View(context).apply {
-                    background = dot(green)
-                    layoutParams = LinearLayout.LayoutParams(dp(8), dp(8)).apply { marginEnd = dp(12) }
-                }, 0)
-            })
+        for (computer in computers) {
+            val time = "已连 ${formatUptime(now - computer.since)}"
+            deviceRows[computer.id]?.describe(listOfNotNull(computer.address, time).joinToString(" · "))
         }
     }
 
-    private fun row(title: String, trailing: View? = null, titleColor: Int = primary, onClick: (() -> Unit)? = null) =
-        LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(52)
-            setPadding(dp(16), dp(4), dp(12), dp(4))
-            addView(label(title, 16f, titleColor).apply {
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            trailing?.let { addView(it) }
-            if (onClick != null) {
-                isClickable = true
-                background = rippleBackground()
-                setOnClickListener { onClick() }
-            }
+    private fun editAlias(computer: Computer) {
+        val input = EditText(this).apply {
+            setSingleLine()
+            filters = arrayOf(android.text.InputFilter.LengthFilter(32))
+            hint = computer.systemName
+            setText(Prefs.alias(context, computer.id))
+            selectAll()
         }
+        fun save(alias: String?) {
+            LinkCore.rename(computer, alias)
+            refresh()
+        }
+        AlertDialog.Builder(this)
+            .setTitle("电脑备注")
+            .setMessage("系统名称：${computer.systemName}")
+            .setView(LinearLayout(this).apply {
+                setPadding(dp(22), dp(4), dp(22), 0)
+                addView(input, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            })
+            .setNegativeButton("取消", null)
+            .setNeutralButton("恢复原名") { _, _ -> save(null) }
+            .setPositiveButton("保存") { _, _ -> save(input.text.toString().trim().ifBlank { null }) }
+            .show()
+    }
+
+    private fun arrow(angle: Float = 0f, size: Int = 24) = ImageView(this).apply {
+        layoutParams = LinearLayout.LayoutParams(dp(size), dp(size))
+        val inset = dp((size - 18) / 2)
+        setPadding(inset, inset, inset, inset)
+        setImageResource(R.drawable.ic_chevron)
+        setColorFilter(secondary)
+        rotation = angle
+    }
 
     private fun card(padding: Int = 16) = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(dp(padding), dp(padding), dp(padding), dp(padding))
         background = GradientDrawable().apply {
             setColor(card)
-            cornerRadius = dp(20).toFloat()
+            cornerRadius = dp(16).toFloat()
         }
         clipToOutline = true
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            .apply { bottomMargin = dp(12) }
-    }
-
-    private fun sectionTitle(s: String) = label(s, 13f, secondary).apply {
-        setPadding(dp(16), dp(10), 0, dp(8))
+            .apply { bottomMargin = dp(16) }
     }
 
     private fun separator() = View(this).apply {
         setBackgroundColor(divider)
-        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply { marginStart = dp(16) }
+        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1).apply { marginStart = dp(18) }
     }
 
     private fun label(s: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
@@ -608,11 +679,6 @@ class MainActivity : Activity() {
         setSize(dp(size), dp(size))
     }
 
-    private fun rippleBackground(): android.graphics.drawable.Drawable? {
-        val attrs = obtainStyledAttributes(intArrayOf(android.R.attr.selectableItemBackground))
-        return attrs.getDrawable(0).also { attrs.recycle() }
-    }
-
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
@@ -620,7 +686,7 @@ class MainActivity : Activity() {
     private fun formatUptime(ms: Long): String {
         val m = ms / 60_000
         return when {
-            m < 1 -> "不到 1 分钟"
+            m < 1 -> "不足 1 分钟"
             m < 60 -> "$m 分钟"
             else -> "${m / 60} 小时 ${m % 60} 分钟"
         }

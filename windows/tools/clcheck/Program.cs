@@ -248,8 +248,9 @@ if (trigger)
     t.Restart();
     var shot = await Next<PhoneEvent.Screenshot>(TimeSpan.FromSeconds(10));
     Ok($"收到截图事件 {shot.Item.Name}（{Ms(t)}）");
-    var shotFile = await client.DownloadAsync(shot.Item, Path.Combine(AppDirs.Root, "shots"));
-    Ok($"截图已下载：{Path.GetFileName(shotFile)}，{new FileInfo(shotFile).Length / 1024} KB，从截图到下载完 {Ms(t)}");
+    var shotData = await client.ScreenshotDataAsync(shot.Item);
+    if (shotData.Length == 0) Fail("截图为空");
+    Ok($"截图已读入内存，{shotData.Length / 1024} KB，耗时 {Ms(t)}");
 
     await debug.PostAsync("debug/notify", null);
     t.Restart();

@@ -17,6 +17,14 @@ object Prefs {
         return create().also { p.edit().putString(key, it).apply() }
     }
 
+    private fun aliasKey(id: String) = "computerAlias.$id"
+
+    fun alias(ctx: Context, id: String) = sp(ctx).getString(aliasKey(id), null)
+
+    fun setAlias(ctx: Context, id: String, alias: String?) {
+        sp(ctx).edit().putString(aliasKey(id), alias).apply()
+    }
+
     fun deviceId(ctx: Context) = getOrCreate(ctx, "deviceId") { UUID.randomUUID().toString() }
 
     /** 已配对的电脑共用这个令牌；重置它等于取消所有电脑的配对。 */
@@ -57,15 +65,15 @@ object Prefs {
     }
 
     /** 最近一次连上来的 Mac 的 IP，手机醒来时直接给它“敲门”。 */
-    fun lastMac(ctx: Context): String? = sp(ctx).getString("lastMac", null)
+    fun lastComputer(ctx: Context): String? = sp(ctx).getString("lastMac", null)
 
     /** 最近连上来过的几台电脑的 IP（最新的在前），手机醒来时都敲一下 */
-    fun recentMacs(ctx: Context): List<String> =
-        sp(ctx).getString("recentMacs", null)?.split(',')?.filter { it.isNotBlank() } ?: listOfNotNull(lastMac(ctx))
+    fun recentComputers(ctx: Context): List<String> =
+        sp(ctx).getString("recentMacs", null)?.split(',')?.filter { it.isNotBlank() } ?: listOfNotNull(lastComputer(ctx))
 
-    fun setLastMac(ctx: Context, host: String) {
-        val recent = (listOf(host) + recentMacs(ctx).filter { it != host }).take(4)
-        if (host == lastMac(ctx) && recent == recentMacs(ctx)) return
+    fun setLastComputer(ctx: Context, host: String) {
+        val recent = (listOf(host) + recentComputers(ctx).filter { it != host }).take(4)
+        if (host == lastComputer(ctx) && recent == recentComputers(ctx)) return
         sp(ctx).edit().putString("lastMac", host).putString("recentMacs", recent.joinToString(",")).apply()
     }
 

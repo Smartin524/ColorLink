@@ -56,7 +56,7 @@ object LinkCore {
         private set
 
     /** 上次看到的已连接电脑；断开过的电脑什么时候断的（短时间内重连不再弹流体云） */
-    private var lastNames = emptySet<String>()
+    private var lastIds = emptySet<String>()
     private val goneAt = HashMap<String, Long>()
 
     private lateinit var app: Application
@@ -106,21 +106,23 @@ object LinkCore {
             handler.post {
                 if (!running) return@post
                 val now = SystemClock.elapsedRealtime()
-                val names = EventBus.computers().map { it.name }.toSet()
-                (lastNames - names).forEach { goneAt[it] = now }
+                val connected = EventBus.computers()
+                val ids = connected.map { it.id }.toSet()
+                val added = ids - lastIds
+                (lastIds - ids).forEach { goneAt[it] = now }
                 // 有电脑新连上：弹一下流体云写上它的名字，到时间自动收起。
                 // 同一台刚断开不到 1 分钟又连上的（网络抖一下、Mac 重连）不算新连接，不弹
-                val fresh = (names - lastNames).firstOrNull { now - (goneAt[it] ?: -RECONNECT_QUIET_MS) > RECONNECT_QUIET_MS }
+                val fresh = added.firstOrNull { now - (goneAt[it] ?: -RECONNECT_QUIET_MS) > RECONNECT_QUIET_MS }
                 if (fresh != null) {
-                    announcedName = fresh
+                    announcedName = connected.first { it.id == fresh }.name
                     announceUntil = now + ANNOUNCE_MS
                     handler.postDelayed({ LinkService.refresh(app) }, ANNOUNCE_MS + 100)
                 }
-                lastNames = names
+                lastIds = ids
                 LinkService.refresh(app)
                 if (n > 0) {
-                    MacNetworks.remember(app)
-                    worker.execute { ShareShortcuts.remember(app, names) }
+                    ComputerNetworks.remember(app)
+                    worker.execute { ShareShortcuts.remember(app, connected, added) }
                 }
                 BleWake.update(app)
             }
@@ -144,6 +146,15 @@ object LinkCore {
         AppLog.i(TAG, "核心已启动，版本 ${runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull()}，端口 $port")
     }
 
+    fun rename(computer: Computer, alias: String?) {
+        Prefs.setAlias(app, computer.id, alias)
+        EventBus.rename(computer.id, alias)
+        if (!running) return
+        announcedName = null
+        LinkService.refresh(app)
+        worker.execute { ShareShortcuts.remember(app, EventBus.computers(), emptySet(), force = true) }
+    }
+
     @Synchronized
     fun stop() {
         if (!running) return
@@ -163,7 +174,7 @@ object LinkCore {
         lastKnockAt = -30_000L
         announceUntil = 0
         announcedName = null
-        lastNames = emptySet()
+        lastIds = emptySet()
         goneAt.clear()
         releaseLocks()
         AppLog.i(TAG, "核心已停止")

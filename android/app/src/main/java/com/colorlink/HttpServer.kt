@@ -37,7 +37,11 @@ class Response(
 
     sealed class Body {
         class Bytes(val data: ByteArray) : Body()
-        class Stream(val input: InputStream, val length: Long) : Body()
+        class Stream(
+            val input: InputStream,
+            val length: Long,
+            val onWrite: ((Int) -> Unit)? = null,
+        ) : Body()
         /** 长连接（SSE）：写完即关闭连接。 */
         class Streaming(val writer: (OutputStream) -> Unit) : Body()
     }
@@ -217,7 +221,7 @@ class HttpServer(
         } else {
             when (body) {
                 is Response.Body.Bytes -> out.write(body.data)
-                is Response.Body.Stream -> body.input.use { copy(it, out, body.length) }
+                is Response.Body.Stream -> body.input.use { copy(it, out, body.length, body.onWrite) }
                 is Response.Body.Streaming -> {
                     out.flush()
                     watchPeer(input) { body.writer(out) }
@@ -258,13 +262,14 @@ class HttpServer(
         }
     }
 
-    private fun copy(input: InputStream, out: OutputStream, length: Long) {
+    private fun copy(input: InputStream, out: OutputStream, length: Long, onWrite: ((Int) -> Unit)?) {
         val buf = ByteArray(64 * 1024)
         var left = length
         while (left > 0) {
             val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
             if (n < 0) break
             out.write(buf, 0, n)
+            onWrite?.invoke(n)
             left -= n
         }
     }

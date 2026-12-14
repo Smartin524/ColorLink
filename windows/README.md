@@ -34,7 +34,8 @@ windows/
 
 文件位置：
 
-- 保存的照片、截图、手机分享的文件：`文档\Colorlink`
+- 自动同步的手机截图只写入剪贴板，不额外保存原图。
+- 手动下载的照片和手机主动分享的文件保存在 `文档\Colorlink`
 - 相册列表和缩略图：`%LOCALAPPDATA%\ColorLink\Phones\<手机 ID>`
 - 日志：`%LOCALAPPDATA%\ColorLink\Logs\colorlink.log`（「导出诊断日志」会一起导出手机日志）
 

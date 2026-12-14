@@ -109,9 +109,9 @@ public enum PhoneEvent: Sendable {
     /// 手机上多了一张新照片（不是截图）
     case media(MediaItem)
     case notification(PhoneNotification)
-    case clipboard(String)
+    case clipboard(String, receipt: String?)
     /// 手机上从分享菜单「发送到 Mac」的文件
-    case shared([SharedFile])
+    case shared([SharedFile], receipt: String?)
     /// 手机插上 / 拔掉电源。后台补缩略图只在充电时做，靠它开始和停下，不去问手机
     case power(charging: Bool, battery: Int?)
     /// 免打扰档位变了（手机上手动改的，或 Mac 改完系统回调）

@@ -11,15 +11,17 @@ import java.util.concurrent.ConcurrentHashMap
 private const val TAG = "ColorLink.Share"
 
 /**
- * 从分享菜单「发送到 Mac」发出去的文件。
+ * 从分享菜单发给电脑的文件。
  *
- * 别的 App 分享给我们的读取权限只在分享界面存活期间有效，所以先复制进缓存，再通知 Mac 来取
+ * 别的 App 分享给我们的读取权限只在分享界面存活期间有效，所以先复制进缓存，再通知电脑来取
  * （GET /api/shared?id=）。一小时后自动清掉。
  */
 object SharedFiles {
     private const val KEEP_MS = 60 * 60_000L
 
     class Entry(val id: String, val file: File, val name: String, val mime: String) {
+        // 每次分享都会创建新的条目。群发时累计所有电脑实际拉取的字节。
+        val sent = java.util.concurrent.atomic.AtomicLong()
         val json: JSONObject get() = JSONObject().put("id", id).put("name", name).put("mime", mime).put("size", file.length())
     }
 

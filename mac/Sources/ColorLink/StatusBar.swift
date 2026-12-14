@@ -41,9 +41,9 @@ final class StatusBarController: NSObject {
             button.action = #selector(togglePanel)
             button.toolTip = "ColorLink"
         }
-        link.$state.combineLatest(link.$transfer)
+        link.$state.combineLatest(link.$transfer, link.$incoming)
             .receive(on: RunLoop.main)
-            .sink { [weak self] _, _ in self?.updateIcon() }
+            .sink { [weak self] _ in self?.updateIcon() }
             .store(in: &cancellables)
         // 内容变了（例如最近照片加载出来）就重新计算面板大小
         link.objectWillChange.merge(with: ui.objectWillChange)
@@ -56,6 +56,20 @@ final class StatusBarController: NSObject {
     }
 
     private func updateIcon() {
+        if let percent = link.receivingPercent ?? link.sendingPercent {
+            let receiving = link.receivingPercent != nil
+            let title = receiving ? "正在接收" : "正在发送"
+            item.length = NSStatusItem.variableLength
+            item.button?.image = NSImage(systemSymbolName: receiving ? "arrow.down.circle" : "arrow.up.circle", accessibilityDescription: title)
+            item.button?.imagePosition = .imageLeading
+            item.button?.title = " \(percent)%"
+            item.button?.toolTip = "\(title) \(percent)%"
+            return
+        }
+        item.button?.title = ""
+        item.button?.imagePosition = .imageOnly
+        item.button?.toolTip = "ColorLink"
+        item.length = NSStatusItem.squareLength
         if link.transfer != nil {
             // 正在发文件时临时换成上传箭头
             item.button?.image = NSImage(systemSymbolName: "arrow.up.circle", accessibilityDescription: "正在发送")

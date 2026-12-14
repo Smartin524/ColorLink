@@ -65,6 +65,8 @@ public partial class App : Application
         _link.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName is nameof(LinkController.State) or nameof(LinkController.Info) or nameof(LinkController.StateDetail)) UpdateTray();
+            else if (e.PropertyName is nameof(LinkController.Transfer) or nameof(LinkController.ReceivingPercent))
+                UpdateTrayTip();
         };
         UpdateTray();
         _session = new SessionWatcher(_link);
@@ -88,7 +90,7 @@ public partial class App : Application
 
     PanelWindow Panel => _panel ??= new PanelWindow(Link);
 
-    void UpdateTray()
+    void UpdateTrayTip()
     {
         var tip = Link.State switch
         {
@@ -98,7 +100,14 @@ public partial class App : Application
             LinkState.Paused => "ColorLink：已暂停（电脑锁屏）",
             _ => "ColorLink：手机未连接",
         };
+        if (Link.ReceivingPercent is int percent) tip = $"正在接收文件 {percent}%";
+        else if (Link.Transfer is { } transfer) tip = transfer;
         _tray?.SetState(Link.IsConnected, tip);
+    }
+
+    void UpdateTray()
+    {
+        UpdateTrayTip();
         // 沙盒调试时不动正式的右键菜单
         if (Environment.GetEnvironmentVariable("COLORLINK_DATA") is not { Length: > 0 })
             MenuPhoneName.Update(Link.Device?.Name ?? PairedStore.All().FirstOrDefault()?.Name);

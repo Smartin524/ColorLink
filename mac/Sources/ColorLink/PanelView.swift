@@ -10,6 +10,9 @@ struct PanelView: View {
     @EnvironmentObject var link: LinkController
     @EnvironmentObject var ui: PanelState
 
+    private let panelRadius: CGFloat = 22
+    private let dropInset: CGFloat = 6
+
     var body: some View {
         let dropping = ui.dropMode || ui.dropTargeted || link.transfer != nil
         VStack(alignment: .leading, spacing: 8) {
@@ -19,6 +22,7 @@ struct PanelView: View {
             }
         }
         .padding(12)
+        .frame(width: 256)
         .opacity(dropping ? 0.2 : 1)
         .overlay { if dropping { dropOverlay } }
         .animation(.easeOut(duration: 0.15), value: dropping)
@@ -34,8 +38,7 @@ struct PanelView: View {
             }
             return true
         }
-        .frame(width: 256)
-        .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: panelRadius, style: .circular))
         // 玻璃的高光和阴影会画到形状外面，留一圈透明边距，不然会被窗口边缘裁掉
         .padding(FloatingPanel.margin)
         .fixedSize(horizontal: false, vertical: true)
@@ -44,6 +47,7 @@ struct PanelView: View {
     /// 拖拽时盖满整个面板的提示；松手即发送
     private var dropOverlay: some View {
         let target = ui.dropTargeted
+        let radius = panelRadius - dropInset
         return VStack(spacing: 4) {
             Image(systemName: link.transfer == nil ? "arrow.down.circle.fill" : "arrow.up.circle.fill")
                 .font(.system(size: 24))
@@ -54,14 +58,14 @@ struct PanelView: View {
         .foregroundStyle(target ? Color.accentColor : .primary)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(
-            RoundedRectangle(cornerRadius: 16)
+            RoundedRectangle(cornerRadius: radius, style: .circular)
                 .fill(target ? Color.accentColor.opacity(0.12) : Color.primary.opacity(0.04))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 16)
-                .strokeBorder(target ? Color.accentColor : Color.secondary.opacity(0.5), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+            DropBorder(radius: radius)
+                .foregroundStyle(target ? Color.accentColor : Color.secondary.opacity(0.5))
         )
-        .padding(6)
+        .padding(dropInset)
         .allowsHitTesting(false)
     }
 
@@ -141,7 +145,7 @@ struct PanelView: View {
         toggle("开机自启", LoginItem.enabled) { LoginItem.set($0) }
         menu.addItem(.separator())
         menu.addItem(ClosureMenuItem(title: "配对手机…") { close(); Windows.shared.showPair() })
-        if link.device != nil {
+        if link.device != nil || link.library != nil {
             menu.addItem(ClosureMenuItem(title: "取消配对") { link.forget() })
         }
         menu.addItem(.separator())
@@ -160,8 +164,9 @@ struct PanelView: View {
         }
     }
 
-    /// 只显示连接后的电量，不在状态下面重复解释操作步骤。
+    /// 接收期间优先显示下载进度，完成后恢复电量。
     private var subtitle: String? {
+        if let percent = link.receivingPercent { return "正在接收文件 \(percent)%" }
         guard link.isConnected, let info = link.info, let battery = info.battery else { return nil }
         return "\(battery)%\(info.charging == true ? " · 充电中" : "")"
     }
@@ -175,7 +180,7 @@ struct PhotoStrip: View {
         HStack(spacing: 6) {
             ForEach(link.recent) { RecentThumb(item: $0) }
             if link.recent.isEmpty {
-                Color.clear.frame(maxWidth: .infinity, minHeight: 72)
+                Color.clear.frame(maxWidth: .infinity, minHeight: 70)
             }
         }
         .padding(5)
@@ -210,7 +215,7 @@ struct RecentThumb: View {
 
     var body: some View {
         Color.gray.opacity(0.15)
-            .frame(width: 72, height: 72)
+            .frame(width: 70, height: 70)
             .overlay {
                 if let image { Image(nsImage: image).resizable().scaledToFill() }
             }
@@ -236,9 +241,10 @@ struct RecentThumb: View {
             .contentShape(RoundedRectangle(cornerRadius: 8))
             .onHover { hovering = $0 }
             .help(item.name)
-            .task(id: item.cacheKey) {
+            .task(id: link.mediaKey(item)) {
+                image = nil
                 guard let c = link.client, let cache = link.thumbs else { return }
-                if let d = await cache.data(for: item, client: c) { image = NSImage(data: d) }
+                if let d = await cache.data(for: item, client: c), !Task.isCancelled { image = NSImage(data: d) }
             }
     }
 

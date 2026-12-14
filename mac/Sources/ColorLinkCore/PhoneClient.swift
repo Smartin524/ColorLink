@@ -61,7 +61,9 @@ public final class PhoneClient: @unchecked Sendable {
         eventSession = URLSession(configuration: ev, delegate: pin, delegateQueue: nil)
     }
 
-    deinit {
+    deinit { disconnect() }
+
+    public func disconnect() {
         session.invalidateAndCancel()
         eventSession.invalidateAndCancel()
     }
@@ -105,7 +107,7 @@ public final class PhoneClient: @unchecked Sendable {
 
     func url(_ path: String, _ query: [String: String] = [:]) -> URL {
         var comps = URLComponents(url: endpoint.baseURL.appendingPathComponent(path), resolvingAgainstBaseURL: false)!
-        var items = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        let items = query.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
         comps.queryItems = items.isEmpty ? nil : items
         return comps.url!
     }
@@ -197,11 +199,39 @@ public final class PhoneClient: @unchecked Sendable {
         return try JSONDecoder().decode(T.self, from: data).mode
     }
 
+    private func monitorTransfer(
+        _ req: URLRequest, _ progress: (@MainActor @Sendable (Int64) -> Void)?
+    ) -> Task<Void, Never>? {
+        progress.map { update in
+            Task { [session] in
+                while !Task.isCancelled {
+                    do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+                    let tasks = await session.allTasks
+                    guard !Task.isCancelled else { return }
+                    if let task = tasks.first(where: { $0.originalRequest?.url == req.url }) {
+                        await update(req.httpMethod == "POST" ? task.countOfBytesSent : task.countOfBytesReceived)
+                    }
+                }
+            }
+        }
+    }
+
+    public func screenshotData(_ item: MediaItem) async throws -> Data {
+        try await get("api/file", ["kind": item.kind.rawValue, "id": "\(item.id)"], timeout: 60)
+    }
+
     /// 取手机分享过来的文件，存进 dir，重名时自动加序号
-    public func download(_ file: SharedFile, to dir: URL) async throws -> URL {
+    public func download(
+        _ file: SharedFile, to dir: URL,
+        progress: (@MainActor @Sendable (Int64) -> Void)? = nil
+    ) async throws -> URL {
         let req = request(url("api/shared", ["id": file.id]), timeout: 120)
+        let monitor = monitorTransfer(req, progress)
+        defer { monitor?.cancel() }
         let (tmp, resp) = try await session.download(for: req)
         try Self.check(resp)
+        let size = try tmp.resourceValues(forKeys: [.fileSizeKey]).fileSize
+        guard let size, Int64(size) == file.size else { throw URLError(.cannotDecodeContentData) }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let dest = Self.uniqueURL(in: dir, name: file.name)
         try FileManager.default.moveItem(at: tmp, to: dest)
@@ -222,7 +252,8 @@ public final class PhoneClient: @unchecked Sendable {
     /// 把文件发到手机。图片存进手机相册的 Pictures/ColorLink，其他文件存进 Download/ColorLink。
     @discardableResult
     /// batch：一次发送的多个文件共用一个批次号，手机收完最后一个（index == count - 1）才提示「已收到 N 个文件」
-    public func upload(file: URL, name: String? = nil, batch: (id: String, index: Int, count: Int)? = nil) async throws -> MediaItem? {
+    public func upload(file: URL, name: String? = nil, batch: (id: String, index: Int, count: Int)? = nil,
+                       progress: (@MainActor @Sendable (Int64) -> Void)? = nil) async throws -> MediaItem? {
         let fileName = name ?? file.lastPathComponent
         let mime = UTType(filenameExtension: file.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
         var query = ["name": fileName, "mime": mime]
@@ -233,6 +264,8 @@ public final class PhoneClient: @unchecked Sendable {
         }
         var req = request(url("api/upload", query), timeout: 120)
         req.httpMethod = "POST"
+        let monitor = monitorTransfer(req, progress)
+        defer { monitor?.cancel() }
         let (data, resp) = try await session.upload(for: req, fromFile: file)
         try Self.check(resp)
         return try? JSONDecoder().decode(MediaItem.self, from: data)
@@ -245,7 +278,13 @@ public final class PhoneClient: @unchecked Sendable {
         return (data, resp as! HTTPURLResponse)
     }
 
-    static func uniqueURL(in dir: URL, name: String) -> URL {
+    static func safeName(_ value: String) -> String {
+        let name = (value as NSString).lastPathComponent
+        return ["", ".", "..", "/"].contains(name) ? "file" : name
+    }
+
+    static func uniqueURL(in dir: URL, name value: String) -> URL {
+        let name = safeName(value)
         let base = (name as NSString).deletingPathExtension
         let ext = (name as NSString).pathExtension
         var candidate = dir.appendingPathComponent(name)
@@ -259,6 +298,26 @@ public final class PhoneClient: @unchecked Sendable {
 
     // MARK: - 事件流
 
+    static let clientID: String = {
+        let key = "computerID"
+        if let id = UserDefaults.standard.string(forKey: key) { return id }
+        let id = UUID().uuidString.lowercased()
+        UserDefaults.standard.set(id, forKey: key)
+        return id
+    }()
+
+    public func confirm(_ receipt: String?, success: Bool) async {
+        guard let receipt else { return }
+        var req = request(url("api/receipt", ["id": receipt, "ok": String(success)]), timeout: 5)
+        req.httpMethod = "POST"
+        do {
+            let (_, response) = try await session.data(for: req)
+            try Self.check(response)
+        } catch {
+            NSLog("分享回执发送失败：%@", error.localizedDescription)
+        }
+    }
+
     /// 订阅手机事件（SSE）。连接断开时以错误结束，由调用方负责重连。
     ///
     /// 手机每 20 秒发一次 ping，但手机深睡时 CPU 停着，ping 会停上很久，连接其实还在。
@@ -266,7 +325,7 @@ public final class PhoneClient: @unchecked Sendable {
     /// 答不上、或答上了流里仍然没有动静，才判定断线。问得太勤会整夜把手机叫醒，所以宁可晚几分钟发现；
     /// 手机进程退出时连接会立刻断，换了网络手机会敲门，都不靠这里。
     public func events() -> AsyncThrowingStream<PhoneEvent, Error> {
-        let req = request(url("api/events", ["name": clientName]))
+        let req = request(url("api/events", ["name": clientName, "clientId": Self.clientID, "platform": "macOS", "receipts": "1"]))
         let session = eventSession
         let lastActivity = ActivityClock()
         return AsyncThrowingStream { continuation in
@@ -334,11 +393,11 @@ public final class PhoneClient: @unchecked Sendable {
         case "notification":
             if let v = try? d.decode(PhoneNotification.self, from: data) { return .notification(v) }
         case "clipboard":
-            struct T: Decodable { let text: String }
-            if let v = try? d.decode(T.self, from: data) { return .clipboard(v.text) }
+            struct T: Decodable { let text: String; let receipt: String? }
+            if let v = try? d.decode(T.self, from: data) { return .clipboard(v.text, receipt: v.receipt) }
         case "shared":
-            struct T: Decodable { let items: [SharedFile] }
-            if let v = try? d.decode(T.self, from: data) { return .shared(v.items) }
+            struct T: Decodable { let items: [SharedFile]; let receipt: String? }
+            if let v = try? d.decode(T.self, from: data) { return .shared(v.items, receipt: v.receipt) }
         case "power":
             struct T: Decodable { let charging: Bool; let battery: Int? }
             if let v = try? d.decode(T.self, from: data) { return .power(charging: v.charging, battery: v.battery) }

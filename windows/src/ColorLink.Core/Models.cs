@@ -149,9 +149,9 @@ public abstract record PhoneEvent
     /// <summary>手机上多了一张新照片（不是截图）</summary>
     public sealed record Media(MediaItem Item) : PhoneEvent;
     public sealed record Notification(PhoneNotification Value) : PhoneEvent;
-    public sealed record Clipboard(string Text) : PhoneEvent;
+    public sealed record Clipboard(string Text, string? Receipt = null) : PhoneEvent;
     /// <summary>手机上从分享菜单「发送到电脑」的文件</summary>
-    public sealed record Shared(IReadOnlyList<SharedFile> Files) : PhoneEvent;
+    public sealed record Shared(IReadOnlyList<SharedFile> Files, string? Receipt = null) : PhoneEvent;
     /// <summary>手机插上 / 拔掉电源。后台补缩略图只在充电时做</summary>
     public sealed record Power(bool Charging, int? Battery) : PhoneEvent;
     /// <summary>免打扰档位变了</summary>

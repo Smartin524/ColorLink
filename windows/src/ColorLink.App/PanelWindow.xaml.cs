@@ -167,7 +167,7 @@ public sealed partial class PanelWindow : Window
     void Refresh()
     {
         bool connected = _link.IsConnected;
-        // 和 Mac 端一样：标题只放状态或手机名，副标题只放连上后的电量，不另加说明
+        // 接收时临时用电量一行显示进度
         TitleText.Text = _link.State switch
         {
             LinkState.Connected => ShortName(_link.StateDetail),
@@ -176,7 +176,8 @@ public sealed partial class PanelWindow : Window
             LinkState.Paused => "已暂停",
             _ => "手机未连接",
         };
-        SubtitleText.Text = connected && _link.Info is { Battery: { } battery } info
+        SubtitleText.Text = _link.ReceivingPercent is int percent ? $"正在接收文件 {percent}%"
+            : connected && _link.Info is { Battery: { } battery } info
             ? $"{battery}%{(info.Charging == true ? " · 充电中" : "")}"
             : "";
         SubtitleText.Visibility = SubtitleText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;

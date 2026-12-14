@@ -34,7 +34,11 @@ enum LoginItem {
 enum Clipboard {
     @discardableResult
     static func copyImage(at url: URL) -> Bool {
-        guard let image = NSImage(contentsOf: url), let tiff = image.tiffRepresentation else { return false }
+        copyImage(NSImage(contentsOf: url))
+    }
+
+    static func copyImage(_ image: NSImage?) -> Bool {
+        guard let tiff = image?.tiffRepresentation else { return false }
         let item = NSPasteboardItem()
         item.setData(tiff, forType: .tiff)
         if let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
@@ -51,10 +55,11 @@ enum Clipboard {
         return pb.writeObjects(urls as [NSURL])
     }
 
-    static func copyText(_ text: String) {
+    @discardableResult
+    static func copyText(_ text: String) -> Bool {
         let pb = NSPasteboard.general
         pb.clearContents()
-        pb.setString(text, forType: .string)
+        return pb.setString(text, forType: .string)
     }
 }
 

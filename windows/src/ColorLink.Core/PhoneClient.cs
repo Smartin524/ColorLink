@@ -198,9 +198,12 @@ public sealed class PhoneClient : IDisposable
         return DndModeExtensions.Parse(doc.RootElement.GetProperty("mode").GetString()) ?? mode;
     }
 
+    public Task<byte[]> ScreenshotDataAsync(MediaItem item, CancellationToken ct = default) =>
+        GetAsync("api/file", FileQuery(item), TimeSpan.FromSeconds(60), ct);
+
     /// <summary>取手机分享过来的文件，存进 dir，重名时自动加序号</summary>
-    public Task<string> DownloadAsync(SharedFile file, string dir, CancellationToken ct = default) =>
-        DownloadToAsync(Request(HttpMethod.Get, "api/shared", new() { ["id"] = file.Id }), file.Name, dir, TimeSpan.FromMinutes(10), ct);
+    public Task<string> DownloadAsync(SharedFile file, string dir, CancellationToken ct = default, IProgress<long>? progress = null) =>
+        DownloadToAsync(Request(HttpMethod.Get, "api/shared", new() { ["id"] = file.Id }), file.Name, dir, TimeSpan.FromMinutes(2), ct, file.Size, progress);
 
     /// <summary>下载到指定目录，重名时自动加序号。</summary>
     public Task<string> DownloadAsync(MediaItem item, string dir, CancellationToken ct = default) =>
@@ -208,7 +211,8 @@ public sealed class PhoneClient : IDisposable
 
     static Dictionary<string, string> FileQuery(MediaItem item) => new() { ["kind"] = item.Kind.Wire(), ["id"] = item.Id.ToString() };
 
-    async Task<string> DownloadToAsync(HttpRequestMessage req, string name, string dir, TimeSpan timeout, CancellationToken ct)
+    async Task<string> DownloadToAsync(HttpRequestMessage req, string name, string dir, TimeSpan timeout, CancellationToken ct,
+        long? expectedSize = null, IProgress<long>? progress = null)
     {
         using var _ = req;
         using var resp = await SendAsync(req, timeout, ct, HttpCompletionOption.ResponseHeadersRead);
@@ -219,7 +223,11 @@ public sealed class PhoneClient : IDisposable
             await using (var fs = File.Create(tmp))
             {
                 await using var s = await resp.Content.ReadAsStreamAsync(ct);
-                await s.CopyToAsync(fs, ct);
+                using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                idle.CancelAfter(timeout);
+                await TransferStream.CopyAsync(s, fs, progress, idle.Token, () => idle.CancelAfter(timeout));
+                if (expectedSize is long size && fs.Length != size)
+                    throw new InvalidDataException($"文件大小不符，预期 {size} 字节，实际 {fs.Length} 字节");
             }
             var dest = UniquePath(dir, name);
             File.Move(tmp, dest);
@@ -248,10 +256,13 @@ public sealed class PhoneClient : IDisposable
         }
         using var req = Request(HttpMethod.Post, "api/upload", query);
         await using var fs = File.OpenRead(file);
-        req.Content = new ProgressStreamContent(fs, progress);
+        using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var timeout = TimeSpan.FromMinutes(2);
+        idle.CancelAfter(timeout);
+        req.Content = new ProgressStreamContent(fs, progress, () => idle.CancelAfter(timeout));
         req.Content.Headers.ContentType = new MediaTypeHeaderValue(query["mime"]);
         req.Content.Headers.ContentLength = fs.Length;
-        using var resp = await SendAsync(req, TimeSpan.FromMinutes(10), ct);
+        using var resp = await SendAsync(req, Timeout.InfiniteTimeSpan, idle.Token);
         try
         {
             var data = await resp.Content.ReadAsByteArrayAsync(ct);
@@ -299,6 +310,20 @@ public sealed class PhoneClient : IDisposable
         return s.Length == 0 ? "file" : s;
     }
 
+    public async Task ConfirmAsync(string? receipt, bool success)
+    {
+        if (receipt is null) return;
+        try
+        {
+            using var request = Request(HttpMethod.Post, "api/receipt", new()
+            {
+                ["id"] = receipt, ["ok"] = success ? "true" : "false"
+            });
+            using var response = await SendAsync(request, TimeSpan.FromSeconds(5), CancellationToken.None);
+        }
+        catch (Exception e) { AppLog.Write($"分享回执发送失败：{e.Message}"); }
+    }
+
     // MARK: 事件流
 
     /// <summary>
@@ -318,7 +343,11 @@ public sealed class PhoneClient : IDisposable
         {
             try
             {
-                using var req = Request(HttpMethod.Get, "api/events", new() { ["name"] = ClientName });
+                using var req = Request(HttpMethod.Get, "api/events", new()
+                {
+                    ["name"] = ClientName, ["clientId"] = Settings.Shared.ComputerId,
+                    ["platform"] = "windows", ["receipts"] = "1"
+                });
                 using var resp = await SendAsync(req, TimeSpan.FromSeconds(10), cts.Token, HttpCompletionOption.ResponseHeadersRead, _events);
                 await using var stream = await resp.Content.ReadAsStreamAsync(cts.Token);
                 using var sr = new StreamReader(stream, Encoding.UTF8);
@@ -392,15 +421,16 @@ public sealed class PhoneClient : IDisposable
         {
             using var doc = JsonDocument.Parse(data);
             var root = doc.RootElement;
+            string? Receipt() => root.TryGetProperty("receipt", out var id) ? id.GetString() : null;
             switch (name)
             {
                 case "hello": return new PhoneEvent.Hello(Json.Parse<DeviceInfo>(data)!);
                 case "screenshot": return new PhoneEvent.Screenshot(Json.Parse<MediaItem>(data)!);
                 case "media": return new PhoneEvent.Media(Json.Parse<MediaItem>(data)!);
                 case "notification": return new PhoneEvent.Notification(Json.Parse<PhoneNotification>(data)!);
-                case "clipboard": return new PhoneEvent.Clipboard(root.GetProperty("text").GetString() ?? "");
+                case "clipboard": return new PhoneEvent.Clipboard(root.GetProperty("text").GetString() ?? "", Receipt());
                 case "shared":
-                    return new PhoneEvent.Shared(root.GetProperty("items").Deserialize<List<SharedFile>>(Json.Options) ?? []);
+                    return new PhoneEvent.Shared(root.GetProperty("items").Deserialize<List<SharedFile>>(Json.Options) ?? [], Receipt());
                 case "power":
                     return new PhoneEvent.Power(root.GetProperty("charging").GetBoolean(),
                         root.TryGetProperty("battery", out var b) && b.ValueKind == JsonValueKind.Number ? b.GetInt32() : null);
@@ -418,27 +448,39 @@ public sealed class PhoneClient : IDisposable
 }
 
 /// <summary>上传时报告已发送字节数</summary>
-sealed class ProgressStreamContent(Stream stream, IProgress<long>? progress) : HttpContent
+sealed class ProgressStreamContent(Stream stream, IProgress<long>? progress, Action resetTimeout) : HttpContent
 {
     protected override async Task SerializeToStreamAsync(Stream target, TransportContext? context) =>
         await SerializeToStreamAsync(target, context, CancellationToken.None);
 
-    protected override async Task SerializeToStreamAsync(Stream target, TransportContext? context, CancellationToken ct)
-    {
-        var buffer = new byte[81920];
-        long sent = 0;
-        int n;
-        while ((n = await stream.ReadAsync(buffer, ct)) > 0)
-        {
-            await target.WriteAsync(buffer.AsMemory(0, n), ct);
-            sent += n;
-            progress?.Report(sent);
-        }
-    }
+    protected override Task SerializeToStreamAsync(Stream target, TransportContext? context, CancellationToken ct) =>
+        TransferStream.CopyAsync(stream, target, progress, ct, resetTimeout);
 
     protected override bool TryComputeLength(out long length)
     {
         length = stream.Length;
         return true;
+    }
+}
+
+static class TransferStream
+{
+    public static async Task CopyAsync(Stream source, Stream target, IProgress<long>? progress,
+        CancellationToken ct, Action resetTimeout)
+    {
+        var buffer = new byte[81920];
+        long bytes = 0;
+        long last = Environment.TickCount64;
+        int n;
+        while ((n = await source.ReadAsync(buffer, ct).ConfigureAwait(false)) > 0)
+        {
+            await target.WriteAsync(buffer.AsMemory(0, n), ct).ConfigureAwait(false);
+            bytes += n;
+            resetTimeout();
+            if (Environment.TickCount64 - last < 500) continue;
+            progress?.Report(bytes);
+            last = Environment.TickCount64;
+        }
+        progress?.Report(bytes);
     }
 }

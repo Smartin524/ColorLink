@@ -38,8 +38,8 @@ public final class LocalRelay: @unchecked Sendable {
                     let params = NWParameters.tcp
                     params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
                     let l = try NWListener(using: params)
-                    l.newConnectionHandler = { [weak self] conn in self?.accept(conn) }
-                    l.stateUpdateHandler = { [weak self] state in self?.listenerChanged(state) }
+                    l.newConnectionHandler = { [weak relay = self] conn in relay?.accept(conn) }
+                    l.stateUpdateHandler = { [weak relay = self] state in relay?.listenerChanged(state) }
                     self.listener = l
                     l.start(queue: self.queue)
                 } catch {

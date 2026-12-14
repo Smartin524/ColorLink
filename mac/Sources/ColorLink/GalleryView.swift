@@ -169,7 +169,7 @@ struct GalleryView: View {
             HoldPreview.shared.begin(
                 initialURL: link.cachedOriginal(item) ?? link.thumbs?.storedURL(item),
                 title: item.name,
-                transitionImage: ThumbImages.cached(item),
+                transitionImage: ThumbImages.cached(link.mediaKey(item)),
                 sourceFrame: frameStore.screenFrame(for: item.id),
                 original: previewOriginal(item)
             ) { message = $0 }
@@ -483,10 +483,9 @@ enum ThumbImages {
         return c
     }()
 
-    static func cached(_ item: MediaItem) -> NSImage? { memo.object(forKey: item.cacheKey as NSString) }
+    static func cached(_ key: String) -> NSImage? { memo.object(forKey: key as NSString) }
 
-    static func decode(_ data: Data, for item: MediaItem) async -> NSImage? {
-        let key = item.cacheKey
+    static func decode(_ data: Data, for key: String) async -> NSImage? {
         let cg = await Task.detached(priority: .userInitiated) { () -> CGImage? in
             guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
             return CGImageSourceCreateImageAtIndex(src, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
@@ -532,7 +531,7 @@ struct ThumbCell: View {
         Color.gray.opacity(0.12)
             .aspectRatio(1, contentMode: .fit)
             .overlay {
-                if let image = image ?? ThumbImages.cached(item) {
+                if let image = image ?? ThumbImages.cached(link.mediaKey(item)) {
                     Image(nsImage: image).resizable().scaledToFill()
                         .transition(.opacity)
                 }
@@ -581,12 +580,14 @@ struct ThumbCell: View {
             .contentShape(Rectangle())
             .onHover { hovering = $0 }
             .help(item.name)
-            .task(id: item.cacheKey) {
+            .task(id: link.mediaKey(item)) {
+                image = nil
+                let key = link.mediaKey(item)
                 // 滚回来的格子直接用内存里解码好的图，不闪、不重新解码
-                if ThumbImages.cached(item) != nil { return }
+                if ThumbImages.cached(key) != nil { return }
                 guard let cache = link.thumbs else { return }
                 let data = if let c = link.client { await cache.data(for: item, client: c) } else { cache.stored(item) }
-                guard let data, let decoded = await ThumbImages.decode(data, for: item) else { return }
+                guard let data, let decoded = await ThumbImages.decode(data, for: key), !Task.isCancelled else { return }
                 withAnimation(.easeIn(duration: 0.15)) { image = decoded }
             }
     }
