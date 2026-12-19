@@ -129,6 +129,8 @@ public static class DndModeExtensions
 
 public sealed record PhoneNotification
 {
+    public bool ShouldMirror(Func<bool> wechatRunning) => Pkg != "com.tencent.mm" || !wechatRunning();
+
     public string Key { get; init; } = "";
     public string Pkg { get; init; } = "";
     public string App { get; init; } = "";

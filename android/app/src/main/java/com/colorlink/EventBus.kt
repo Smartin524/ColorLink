@@ -7,7 +7,7 @@ import java.util.concurrent.LinkedBlockingQueue
 
 /** 每个事件流独立排队。重连短暂重叠时，定向分享只选每台电脑最新的流。 */
 object EventBus {
-    class Subscriber(@Volatile var computer: Computer, val receipts: Boolean) {
+    class Subscriber(@Volatile var computer: Computer, val receipts: Boolean, val wechat: Boolean) {
         val queue = LinkedBlockingQueue<String>(256)
     }
 
@@ -41,8 +41,8 @@ object EventBus {
         subscribers.filter { it.computer.id == id }.forEach { it.computer = it.computer.copy(alias = alias) }
     }
 
-    fun subscribe(computer: Computer, receipts: Boolean): Subscriber {
-        val s = Subscriber(computer, receipts)
+    fun subscribe(computer: Computer, receipts: Boolean, wechat: Boolean = false): Subscriber {
+        val s = Subscriber(computer, receipts, wechat)
         subscribers.add(s)
         connectionChanged()
         return s
@@ -58,8 +58,13 @@ object EventBus {
      */
     fun ping() = subscribers.forEach { it.queue.offer(": ping\n\n") }
 
-    fun publish(event: String, data: JSONObject) {
+    // 旧客户端没有本机微信检测能力，延续原来的屏蔽行为。
+    fun publishNotification(pkg: String, data: JSONObject) {
+        publish("notification", data) { pkg != "com.tencent.mm" || it.wechat }
+    }
+
+    fun publish(event: String, data: JSONObject, accepts: (Subscriber) -> Boolean = { true }) {
         val msg = "event: $event\ndata: $data\n\n"
-        subscribers.forEach { it.queue.offer(msg) }
+        subscribers.forEach { if (accepts(it)) it.queue.offer(msg) }
     }
 }

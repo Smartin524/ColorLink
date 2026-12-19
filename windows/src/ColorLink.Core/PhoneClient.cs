@@ -333,7 +333,7 @@ public sealed class PhoneClient : IDisposable
     /// 所以流里安静超过 3 分钟时，另开一个请求问一下手机：请求会把手机叫醒，手机当场往流里回一行 ping。
     /// 答不上、或答上了流里仍然没有动静，才判定断线。
     /// </summary>
-    public async IAsyncEnumerable<PhoneEvent> EventsAsync([EnumeratorCancellation] CancellationToken ct = default)
+    public async IAsyncEnumerable<PhoneEvent> EventsAsync([EnumeratorCancellation] CancellationToken ct = default, bool wechat = false)
     {
         var channel = Channel.CreateUnbounded<PhoneEvent>(new() { SingleReader = true });
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -346,7 +346,7 @@ public sealed class PhoneClient : IDisposable
                 using var req = Request(HttpMethod.Get, "api/events", new()
                 {
                     ["name"] = ClientName, ["clientId"] = Settings.Shared.ComputerId,
-                    ["platform"] = "windows", ["receipts"] = "1"
+                    ["platform"] = "windows", ["receipts"] = "1", ["wechat"] = wechat ? "1" : "0"
                 });
                 using var resp = await SendAsync(req, TimeSpan.FromSeconds(10), cts.Token, HttpCompletionOption.ResponseHeadersRead, _events);
                 await using var stream = await resp.Content.ReadAsStreamAsync(cts.Token);

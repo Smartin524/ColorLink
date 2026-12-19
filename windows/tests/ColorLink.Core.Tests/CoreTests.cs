@@ -3,6 +3,20 @@ using ColorLink.Core;
 
 namespace ColorLink.Core.Tests;
 
+public class NotificationTests
+{
+    [Fact]
+    public void OnlyWeChatChecksCurrentProcessState()
+    {
+        var message = new PhoneNotification { Pkg = "com.tencent.mm" };
+        Assert.True(message.ShouldMirror(() => false));
+        Assert.False(message.ShouldMirror(() => true));
+        Assert.True(message.ShouldMirror(() => false));
+        var sms = new PhoneNotification { Pkg = "com.android.mms" };
+        Assert.True(sms.ShouldMirror(() => throw new InvalidOperationException()));
+    }
+}
+
 public class VerificationCodeTests
 {
     [Theory]

@@ -42,6 +42,34 @@ sealed class Platform : IPlatform
         if (_notificationsReady) AppNotificationManager.Default.Unregister();
     }
 
+    public bool IsWeChatRunning()
+    {
+        // 新旧版主进程名不同。只看当前会话，最小化到托盘仍算运行。
+        using var current = Process.GetCurrentProcess();
+        int session = current.SessionId;
+        foreach (var name in new[] { "Weixin", "WeChat" })
+        {
+            var processes = Process.GetProcessesByName(name);
+            try
+            {
+                foreach (var process in processes)
+                {
+                    try
+                    {
+                        if (process.SessionId == session && !process.HasExited) return true;
+                    }
+                    catch (InvalidOperationException) { } // 查询时已退出
+                    catch (System.ComponentModel.Win32Exception) { } // 无权查询其他用户进程
+                }
+            }
+            finally
+            {
+                foreach (var process in processes) process.Dispose();
+            }
+        }
+        return false;
+    }
+
     public async Task<bool> CopyImageAsync(byte[] data)
     {
         try

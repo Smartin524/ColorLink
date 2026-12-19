@@ -212,10 +212,10 @@ class Api(
         val platform = Platform.parse(req.q("platform"), req.header("user-agent"))
         val id = Computer.identity(req.q("clientId"), platform, addr.hostAddress, name)
         val computer = Computer(id, name, platform, addr.hostAddress, System.currentTimeMillis(), Prefs.alias(ctx, id))
-        return eventStream(computer, req.q("receipts") == "1")
+        return eventStream(computer, req.q("receipts") == "1", req.q("wechat") == "1")
     }
 
-    private fun eventStream(computer: Computer, receipts: Boolean) = Response(
+    private fun eventStream(computer: Computer, receipts: Boolean, wechat: Boolean) = Response(
         200,
         mutableMapOf(
             "Content-Type" to "text/event-stream; charset=utf-8",
@@ -224,7 +224,7 @@ class Api(
             "X-Content-Type-Options" to "nosniff",
         ),
         Response.Body.Streaming { out ->
-            val sub = EventBus.subscribe(computer, receipts)
+            val sub = EventBus.subscribe(computer, receipts, wechat)
             val q = sub.queue
             try {
                 out.write("event: hello\ndata: ${info()}\n\n".toByteArray())

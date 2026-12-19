@@ -2,6 +2,18 @@ import XCTest
 @testable import ColorLinkCore
 
 final class ShareTests: XCTestCase {
+    func testWeChatNotificationChecksCurrentStateOnlyForWeChat() {
+        func notification(_ pkg: String) -> PhoneNotification {
+            PhoneNotification(key: "1", pkg: pkg, app: "微信", sms: false, title: "", text: "", time: 1)
+        }
+        let message = notification("com.tencent.mm")
+        XCTAssertTrue(message.shouldMirror(wechatRunning: false))
+        XCTAssertFalse(message.shouldMirror(wechatRunning: true))
+        XCTAssertTrue(message.shouldMirror(wechatRunning: false))
+        func unexpectedCheck() -> Bool { XCTFail("Unexpected process lookup"); return true }
+        XCTAssertTrue(notification("com.android.mms").shouldMirror(wechatRunning: unexpectedCheck()))
+    }
+
     func testClipboardWithAndWithoutReceipt() {
         for id in [nil, "r1"] {
             let extra = id.map { ",\"receipt\":\"\($0)\"" } ?? ""

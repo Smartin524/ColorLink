@@ -17,6 +17,22 @@ class SharingTest {
         assertTrue(ReceiptTimeout(0).expired(30_000, 0))
     }
 
+    @Test fun wechatOnlyReachesClientsThatSupportLocalFiltering() {
+        val legacy = EventBus.subscribe(first, true)
+        val modern = EventBus.subscribe(first.copy(id = "b"), true, wechat = true)
+        try {
+            EventBus.publishNotification("com.tencent.mm", org.json.JSONObject())
+            assertTrue(legacy.queue.isEmpty())
+            assertEquals(1, modern.queue.size)
+            EventBus.publishNotification("com.android.mms", org.json.JSONObject())
+            assertEquals(1, legacy.queue.size)
+            assertEquals(2, modern.queue.size)
+        } finally {
+            EventBus.unsubscribe(legacy)
+            EventBus.unsubscribe(modern)
+        }
+    }
+
     @Test fun identitySurvivesRenameAndNetworkChange() {
         val id = java.util.UUID.randomUUID().toString()
         assertEquals(id, Computer.identity(id.uppercase(), Platform.MAC, null, "原名"))

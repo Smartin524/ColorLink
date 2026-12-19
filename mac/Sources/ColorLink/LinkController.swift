@@ -61,7 +61,7 @@ final class LinkController: ObservableObject {
     @Published var autoCopyScreenshots: Bool {
         didSet { UserDefaults.standard.set(autoCopyScreenshots, forKey: "autoCopyScreenshots") }
     }
-    /// 同步手机通知（手机端转发会响的通知，微信除外）
+    /// 同步手机通知，本机微信运行时跳过微信提醒
     @Published var mirrorNotifications: Bool {
         didSet { UserDefaults.standard.set(mirrorNotifications, forKey: "mirrorNotifications") }
     }
@@ -316,7 +316,7 @@ final class LinkController: ObservableObject {
                 if let library { startBackgroundSync(c, library: library) }
 
                 let stream = Task {
-                    for try await event in c.events() {
+                    for try await event in c.events(wechat: true) {
                         guard !Task.isCancelled, self.client === c else { break }
                         self.handle(event, client: c)
                     }
@@ -435,7 +435,7 @@ final class LinkController: ObservableObject {
             }
 
         case .notification(let n):
-            guard mirrorNotifications else { return }
+            guard mirrorNotifications, n.shouldMirror(wechatRunning: Self.wechatRunning) else { return }
             // 只在短信里找验证码：别的 App 的通知里的数字（订单号、金额）不能当验证码复制走。
             // 旧版手机不带 sms 字段，那时只转发短信，按短信处理
             let isSms = n.sms ?? true
@@ -471,6 +471,11 @@ final class LinkController: ObservableObject {
         case .unknown:
             break
         }
+    }
+
+    private static var wechatRunning: Bool {
+        NSRunningApplication.runningApplications(withBundleIdentifier: "com.tencent.xinWeChat")
+            .contains { !$0.isTerminated }
     }
 
     /// 手机分享的所有文件直接存进「文稿/Colorlink」，并放进剪贴板

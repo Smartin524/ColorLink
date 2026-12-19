@@ -93,6 +93,10 @@ public enum DndMode: String, Codable, Sendable, CaseIterable {
 }
 
 public struct PhoneNotification: Codable, Sendable {
+    public func shouldMirror(wechatRunning: @autoclosure () -> Bool) -> Bool {
+        pkg != "com.tencent.mm" || !wechatRunning()
+    }
+
     public let key: String
     public let pkg: String
     public let app: String

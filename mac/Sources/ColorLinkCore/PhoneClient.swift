@@ -324,8 +324,10 @@ public final class PhoneClient: @unchecked Sendable {
     /// 所以流里安静超过 3 分钟时，另开一个请求问一下手机：请求会把手机叫醒，手机当场往流里回一行 ping。
     /// 答不上、或答上了流里仍然没有动静，才判定断线。问得太勤会整夜把手机叫醒，所以宁可晚几分钟发现；
     /// 手机进程退出时连接会立刻断，换了网络手机会敲门，都不靠这里。
-    public func events() -> AsyncThrowingStream<PhoneEvent, Error> {
-        let req = request(url("api/events", ["name": clientName, "clientId": Self.clientID, "platform": "macOS", "receipts": "1"]))
+    public func events(wechat: Bool = false) -> AsyncThrowingStream<PhoneEvent, Error> {
+        var query = ["name": clientName, "clientId": Self.clientID, "platform": "macOS", "receipts": "1"]
+        if wechat { query["wechat"] = "1" }
+        let req = request(url("api/events", query))
         let session = eventSession
         let lastActivity = ActivityClock()
         return AsyncThrowingStream { continuation in

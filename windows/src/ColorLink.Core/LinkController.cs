@@ -6,6 +6,7 @@ namespace ColorLink.Core;
 /// <summary>电脑这边和系统打交道的部分（剪贴板、通知、资源管理器、蓝牙广播），由 App 实现</summary>
 public interface IPlatform
 {
+    bool IsWeChatRunning();
     Task<bool> CopyImageAsync(string path);
     Task<bool> CopyImageAsync(byte[] data);
     Task<bool> CopyFilesAsync(IReadOnlyList<string> paths);
@@ -180,7 +181,7 @@ public sealed class LinkController : INotifyPropertyChanged
     }
 
     bool _mirrorNotifications;
-    /// <summary>同步手机通知（手机端转发会响的通知，微信除外）</summary>
+    /// <summary>同步手机通知，本机微信运行时跳过微信提醒</summary>
     public bool MirrorNotifications
     {
         get => _mirrorNotifications;
@@ -377,7 +378,7 @@ public sealed class LinkController : INotifyPropertyChanged
                 StartBackgroundSync(c);
 
                 _streamCts = new CancellationTokenSource();
-                await foreach (var ev in c.EventsAsync(_streamCts.Token))
+                await foreach (var ev in c.EventsAsync(_streamCts.Token, wechat: true))
                     if (Client == c && !_streamCts.IsCancellationRequested) Handle(ev, c);
             }
             catch (PhoneException e) when (e.Kind == PhoneErrorKind.Unauthorized)
@@ -561,7 +562,7 @@ public sealed class LinkController : INotifyPropertyChanged
 
     void OnNotification(PhoneNotification n)
     {
-        if (!MirrorNotifications) return;
+        if (!MirrorNotifications || !n.ShouldMirror(_platform.IsWeChatRunning)) return;
         // 只在短信里找验证码：别的 App 的通知里的数字（订单号、金额）不能当验证码复制走。
         // 旧版手机不带 sms 字段，那时只转发短信，按短信处理
         bool isSms = n.Sms ?? true;

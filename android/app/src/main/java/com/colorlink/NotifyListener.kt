@@ -17,7 +17,7 @@ import org.json.JSONObject
 private const val TAG = "ColorLink.Notify"
 
 /**
- * 通知同步：把手机上会响的通知转发给 Mac（微信除外；短信由 Mac 端识别并复制验证码），
+ * 通知同步：把手机上会响的通知转发给电脑，由电脑过滤重复的微信提醒并识别短信验证码，
  * 以及免打扰的远程开关。它还承担保活：系统绑定着它，进程就能一直活着，连接核心（LinkCore）在空闲时
  * 不用开前台服务、通知栏不显示任何东西；进程被杀后系统通常会重新绑定，相当于自带复活。
  */
@@ -42,9 +42,7 @@ class NotifyListener : NotificationListenerService() {
             "com.samsung.android.messaging",
         )
 
-        /** 不转发的 App：微信（消息太多、电脑上多半也登着），以及系统和自己 */
         private val MUTED_PACKAGES = setOf(
-            "com.tencent.mm",
             "android",
             "com.android.systemui",
         )
@@ -216,8 +214,8 @@ class NotifyListener : NotificationListenerService() {
 
         // 日志里不记通知内容
         AppLog.i(TAG, "转发通知给电脑（$pkg，${text.length} 字）")
-        EventBus.publish(
-            "notification",
+        EventBus.publishNotification(
+            pkg,
             JSONObject()
                 .put("key", sbn.key)
                 .put("pkg", pkg)
